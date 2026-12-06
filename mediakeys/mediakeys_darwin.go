@@ -43,7 +43,7 @@ func enable(h Handlers) {
 		b(h.Next != nil), b(h.Prev != nil), b(h.Seek != nil))
 }
 
-func update(st State) {
+func update(st State, _ bool) {
 	if st.Title == "" {
 		C.mkClear()
 		return

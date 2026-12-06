@@ -38,8 +38,12 @@ Downloads and YouTube searches run in the background: you can keep typing and pl
 - **`Left`/`Right Arrow`**: seek 10 seconds back / forward.
 - **`Up`/`Down Arrow`**: volume up / down.
 
-### Media keys (macOS)
-The keyboard's play/pause (`F8`) and next (`F9`) keys, headphone buttons and the Now Playing widget in Control Center work while the player runs, even when the terminal is not in front. Previous (`F7`) starts the song again. Like any other player, it gets the keys once it has started playing a song; if another app (a browser tab, Music) starts playing after it, that app gets them until the player plays again.
+### Media keys
+The keyboard's play/pause and next keys, headphone buttons and the system's media controls work while the player runs, even when the terminal is not in front. Previous starts the song again. Like any other player, it gets the keys once it has started playing a song; if another app (a browser tab, Music, Spotify) starts playing after it, that app gets them until the player plays again.
+
+- **macOS**: `F8` play/pause, `F9` next, `F7` previous; the player shows in Control Center's Now Playing, where you can also drag the position.
+- **Linux**: the player is an MPRIS player (`org.mpris.MediaPlayer2.dhvani`), so GNOME, KDE and other desktops send it the media keys and show it in their media widget, and `playerctl -p dhvani play-pause` (or `next`, `previous`, `position 60`) works too. It needs a desktop session (a D-Bus session bus); over SSH the keys are simply off.
+- **Windows**: the player shows in the media overlay next to the volume flyout (play/pause, next, previous and the title).
 
 ## Commands
 - **`/play <id|name>`**: play the song with that id (see `/ls`) or the best match for a name.

@@ -1,7 +1,15 @@
 // Package mediakeys connects the player to the system's media controls:
-// the keyboard's play/pause and next keys, headphone buttons, and the
-// Now Playing widget. Only macOS is supported for now; elsewhere every
-// function is a no-op (RunMain just calls its function).
+// the keyboard's play/pause, next and previous keys, headphone buttons and
+// the system's media widget. Each backend follows what Chromium does for
+// web media (components/system_media_controls):
+//
+//   - macOS: MPRemoteCommandCenter + MPNowPlayingInfoCenter (cgo).
+//   - Linux: MPRIS on the D-Bus session bus, which desktops send the media
+//     keys to (and playerctl talks to).
+//   - Windows: System Media Transport Controls, on a hidden window.
+//
+// Anywhere else, or when the system has none of these (no session bus,
+// CGO_ENABLED=0 on macOS), every function is a no-op.
 package mediakeys
 
 import (
@@ -13,6 +21,7 @@ import (
 // OS thread, not the UI goroutine, so they should hand the work over
 // (tui.Post) and return at once. A nil handler leaves the command off.
 type Handlers struct {
+	Name   string // what the system calls the player
 	Toggle func()
 	Play   func()
 	Pause  func()
@@ -100,9 +109,9 @@ func Sync(now func() State, interval time.Duration) {
 		if drift < 0 {
 			drift = -drift
 		}
-		if st.Title != last.Title || st.Paused != last.Paused || st.Len != last.Len ||
-			(st.Title != "" && drift > 1500*time.Millisecond) {
-			update(st)
+		seeked := st.Title != "" && st.Title == last.Title && drift > 1500*time.Millisecond
+		if st.Title != last.Title || st.Paused != last.Paused || st.Len != last.Len || seeked {
+			update(st, seeked)
 		}
 		last, lastAt = st, time.Now()
 	}

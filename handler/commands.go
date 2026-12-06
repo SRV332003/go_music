@@ -314,6 +314,8 @@ func help() {
 	b.WriteString(k("↑ ↓", "volume"))
 	if runtime.GOOS == "darwin" {
 		b.WriteString(k("F7 F8 F9", "media keys, from any app: restart / pause / next"))
+	} else {
+		b.WriteString(k("media keys", "from any app: play/pause, next, previous (restarts the song)"))
 	}
 	b.WriteString(tui.AccentB.Sprint("Commands") + "\n")
 	for _, c := range commands {

@@ -4,6 +4,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/SRV332003/go_music/cmdname"
 	"github.com/SRV332003/go_music/mediakeys"
 	"github.com/SRV332003/go_music/player"
 	"github.com/SRV332003/go_music/tui"
@@ -23,6 +24,7 @@ func startMediaKeys() {
 		}
 	}
 	mediakeys.Start(mediakeys.Handlers{
+		Name:   cmdname.Name(),
 		Toggle: post("play/pause", player.PausePlay),
 		Play: post("play", func() {
 			if player.Now().Paused {
