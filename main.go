@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/SRV332003/go_music/handler"
 
@@ -12,28 +13,30 @@ import (
 func main() {
 
 	handler.ClearScr()
-	fmt.Printf(color.CyanString("dhvani > "))
+	fmt.Print(color.CyanString("dhvani > "))
 
 	for {
 
 		char, key, err := keyboard.GetSingleKey()
 		if err != nil {
-			panic(err)
+			// No usable terminal (stdin closed or not a terminal).
+			fmt.Fprintln(os.Stderr, "\nCannot read the keyboard:", err)
+			os.Exit(1)
 		}
 
 		if char == ':' {
 
-			fmt.Printf(color.HiRedString("\rdhvani >> "))
+			fmt.Print(color.HiRedString("\rdhvani >> "))
 			handler.HandleWordInputs()
-			fmt.Printf(color.CyanString("dhvani > "))
+			fmt.Print(color.CyanString("dhvani > "))
 
 		} else {
 
 			if handler.HandleCommand(char, key) {
-				fmt.Printf(color.CyanString("dhvani > "))
+				fmt.Print(color.CyanString("dhvani > "))
 				continue
 			} else {
-				fmt.Printf(color.CyanString("\rdhvani > "))
+				fmt.Print(color.CyanString("\rdhvani > "))
 			}
 		}
 	}

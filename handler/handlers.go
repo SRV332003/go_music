@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 
 	"github.com/eiannone/keyboard"
 
@@ -33,7 +34,7 @@ func skipHandler(args []string) {
 	}
 	i, err := strconv.Atoi(args[0])
 	if err != nil {
-		fmt.Println("Invalid argument")
+		fmt.Println("Usage: skip <seconds>  (negative goes back)")
 		return
 	}
 	player.Skip(i)
@@ -47,7 +48,7 @@ func playHandler(args []string) {
 
 	i, err := strconv.Atoi(args[0])
 	if err != nil {
-		fmt.Println("Invalid argument")
+		fmt.Println("Usage: play <id>  (ids are shown by ls)")
 		return
 	}
 	player.Play(filemanager.GetSongByID(i - 1))
@@ -55,6 +56,10 @@ func playHandler(args []string) {
 }
 
 func advSearchHandler(args []string) {
+	if filemanager.LenFiles() == 0 {
+		fmt.Println("No songs in", filemanager.MusicDir)
+		return
+	}
 	song, err := filemanager.AdvSearch()
 	if err != nil {
 		fmt.Println("No song found")
@@ -65,6 +70,10 @@ func advSearchHandler(args []string) {
 
 func randomSongHandler(args []string) {
 	song := filemanager.GetRandom()
+	if song.Path == "" {
+		fmt.Println("No songs in", filemanager.MusicDir)
+		return
+	}
 	player.Play(song)
 }
 
@@ -73,13 +82,12 @@ func exitHandler(args []string) {
 	os.Exit(0)
 }
 
-func cdHandler(args []string) {
-	if len(args) == 0 {
-		fmt.Println("Invalid argument")
+func cdHandler(dir string) {
+	if dir == "" {
+		fmt.Println("Usage: cd <folder>  (or `cd default` for ~/Music)")
 		return
 	}
-
-	filemanager.SetMusicDir(args[0])
+	filemanager.SetMusicDir(dir)
 }
 
 func nextHandler(args []string) {
@@ -94,10 +102,16 @@ func pausePlayHandler(args []string) {
 	player.PausePlay()
 }
 
+// ClearScr clears the terminal. There is no `clear` command on Windows, so
+// it uses `cls` there and ANSI escapes (what `clear` prints) elsewhere.
 func ClearScr() {
-	cmd := exec.Command("clear")
-	cmd.Stdout = os.Stdout
-	cmd.Run()
+	if runtime.GOOS == "windows" {
+		cmd := exec.Command("cmd", "/c", "cls")
+		cmd.Stdout = os.Stdout
+		cmd.Run()
+		return
+	}
+	fmt.Print("\033[H\033[2J\033[3J")
 }
 
 func volumeUpHandler(args []string) {
@@ -117,14 +131,14 @@ l -> toggle the loop
 n -> next song
 s -> search and play song in music directory
 p -> toggle play, pause
-q -> exit the player
+q -> exit the player (also Ctrl+C)
 c -> clear the terminal
 h -> show help commands
 : -> allows to write word commands.
 
 Words commands:
 
-cd <full-directory-path> --> changes the music directory and reloads the files
+cd <folder>              --> changes the music directory and reloads the files (cd default = ~/Music)
 : <song-name>            --> show search results of youtube and allow playing/downloading from the results
 ~ <youtube-song-link>    --> download the audio of the link in music directory and play
 skip <second>            --> skip the current song by given seconds (default = 10sec)

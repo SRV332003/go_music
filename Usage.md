@@ -19,7 +19,7 @@ This app provides single-key shortcuts to control the music playback and navigat
 - **`P`**: Toggle pause/play for the current track (same as Space).
 - **`S`**: Advanced search. Allows you to search locally downloaded song interactively and play them.
 - **`R`**: Play a random song.
-- **`Q`**: Quit the app.
+- **`Q`** or **`Ctrl+C`**: Quit the app.
 - **`H`**: Display help information about the app and its features.
 
 ### Volume Control
@@ -39,11 +39,14 @@ Here are the commands you can use:
 - **`skip <duration-sec>`**: Skip by the given duration in seconds. Accepts both positive and negative values.
 
 ### YouTube Download Commands
+
+Press `Ctrl+C` while a search or download is running to cancel it; the player keeps running.
+
 - **`: <query>`**: Search for a song on YouTube, download it, and play it.
 - **`~ <video-link>`**: Download a song from the given YouTube video link and play it.
 
 ### Folder Navigation
-- **`cd <absolute-folder-path>`**: Navigate to the folder where the downloaded songs are stored. 
+- **`cd <folder-path>`**: Navigate to the folder where the downloaded songs are stored. The path may contain spaces, start with `~` (your home folder) or be relative; `cd default` goes back to `~/Music`.
 
     This will remain the same for all the sessions. 
     By default, the folder is set to the `music` folder in the user home directory.

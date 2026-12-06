@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 
@@ -43,6 +44,36 @@ func findTool(name string) (string, error) {
 	return "", fmt.Errorf("%s not found; please install it", name)
 }
 
+// ffmpegLocation checks that ffmpeg and ffprobe, which yt-dlp needs for
+// --extract-audio, can be found, and returns the yt-dlp arguments that point
+// it at them. --ffmpeg-location names a single place for both tools, so it is
+// passed only when both are the bundled copies; otherwise yt-dlp finds them on
+// PATH itself (and any ffmpeg-location in the user's yt-dlp config applies).
+func ffmpegLocation() ([]string, error) {
+	ffmpeg, err := findTool("ffmpeg")
+	if err != nil {
+		return nil, err
+	}
+	ffprobe, err := findTool("ffprobe")
+	if err != nil {
+		return nil, err
+	}
+	if dir := BundledDir(); dir != "" && filepath.Dir(ffmpeg) == dir && filepath.Dir(ffprobe) == dir {
+		return []string{"--ffmpeg-location", dir}, nil
+	}
+	return nil, nil
+}
+
+// runInterruptible runs a yt-dlp command so that Ctrl+C cancels just that
+// command: the terminal sends SIGINT to yt-dlp too, which stops it, while the
+// player catches the signal for the duration instead of exiting.
+func runInterruptible(run func() error) error {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	defer signal.Stop(sig)
+	return run()
+}
+
 // Getfile downloads the audio of the given YouTube URL as an mp3 into the
 // configured music directory and returns the path of the mp3 file.
 func Getfile(url string) (string, error) {
@@ -50,12 +81,8 @@ func Getfile(url string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// yt-dlp needs both ffmpeg and ffprobe for --extract-audio.
-	ffmpegPath, err := findTool("ffmpeg")
+	ffmpegArgs, err := ffmpegLocation()
 	if err != nil {
-		return "", err
-	}
-	if _, err := findTool("ffprobe"); err != nil {
 		return "", err
 	}
 
@@ -68,24 +95,25 @@ func Getfile(url string) (string, error) {
 	pathFile.Close()
 	defer os.Remove(pathFile.Name())
 
-	cmd := exec.Command(ytdlpPath,
+	args := []string{
 		"--extract-audio",
 		"--audio-format", "mp3",
 		"--audio-quality", "0",
 		"--no-playlist",
 		"--playlist-items", "1", // a playlist-only URL: just its first song
 		"--no-warnings",
-		"--ffmpeg-location", filepath.Dir(ffmpegPath),
 		// MusicDir goes in --paths, not the --output template, so a "%" in it
 		// is taken literally.
 		"--paths", filemanager.MusicDir,
 		"--output", "%(title)s.%(ext)s",
 		"--print-to-file", "after_move:filepath", pathFile.Name(),
-		"--", url,
-	)
+	}
+	args = append(args, ffmpegArgs...)
+	args = append(args, "--", url)
+	cmd := exec.Command(ytdlpPath, args...)
 	cmd.Stdout = os.Stdout // show yt-dlp's progress to the user
 	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+	if err := runInterruptible(cmd.Run); err != nil {
 		return "", fmt.Errorf("yt-dlp failed: %w", err)
 	}
 
@@ -119,7 +147,11 @@ func FetchSearch(searchStr string, n int) ([][]string, error) {
 		fmt.Sprintf("ytsearch%d:%s", n, searchStr),
 	)
 	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	var out []byte
+	err = runInterruptible(func() (err error) {
+		out, err = cmd.Output()
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("yt-dlp search failed: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
