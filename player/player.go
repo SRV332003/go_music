@@ -27,12 +27,16 @@ var i int
 
 func Play(song filemanager.Song) error {
 
-	if song.ID == 0 {
+	if song.Path == "" {
 		fmt.Println("Song not found")
 		return fmt.Errorf("song not found")
 	}
 
 	err := changeStream(song.Path)
+	if err != nil {
+		fmt.Println("Could not open", song.Path, ":", err)
+		return err
+	}
 
 	i = 1
 

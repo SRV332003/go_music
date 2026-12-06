@@ -20,9 +20,10 @@ func HandleWordCommands(s string) {
 
 	} else if s[0] == '~' {
 
-		name, dest, err := downloader.Getfile(s[1:])
+		name, dest, err := downloader.Getfile(strings.TrimSpace(s[1:]))
 		if err != nil {
-			panic(err)
+			fmt.Println("Download failed:", err)
+			return
 		}
 		player.Play(filemanager.AddSong(name, dest))
 

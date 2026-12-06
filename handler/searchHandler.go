@@ -5,13 +5,17 @@ import (
 	"github.com/SRV332003/go_music/downloader"
 	"github.com/SRV332003/go_music/filemanager"
 	"github.com/SRV332003/go_music/player"
+	"strings"
 
 	"github.com/eiannone/keyboard"
 )
 
 func handleSearch(s string) {
 	res := filemanager.Search(s)
-	ytres := downloader.FetchSearch(s)
+	ytres, err := downloader.FetchSearch(strings.TrimSpace(s))
+	if err != nil {
+		fmt.Println("YouTube search failed:", err)
+	}
 
 	for i, song := range res {
 		fmt.Printf("%3d. %s...\n", i, song.Name[:min(30, len(song.Name))])
@@ -51,11 +55,12 @@ func handleSearch(s string) {
 		fmt.Println("Downloading...")
 		name, dest, err := downloader.Getfile(ytres[n-count][0])
 		if err != nil {
-			panic(err)
+			fmt.Println("Download failed:", err)
+			return
 		}
 		err = player.Play(filemanager.AddSong(name, dest))
 		if err != nil {
-			panic(err)
+			fmt.Println("Playback failed:", err)
 		}
 
 	}

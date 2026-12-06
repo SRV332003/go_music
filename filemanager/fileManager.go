@@ -126,7 +126,7 @@ func GetSongByID(id int) Song {
 	if id < len(files) && id > -1 {
 		return files[id]
 	}
-	return files[0]
+	return Song{}
 }
 
 func AddSong(name string, path string) Song {
