@@ -1,6 +1,6 @@
 // Package recom chooses the next song and keeps the listening history it
-// learns from. The history is ~/.config/dhvani/history.jsonl, one play per
-// line (see gsp.Event); the mode is in ~/.config/dhvani/next_mode.
+// learns from. The history is ~/.go_music/history.jsonl, one play per
+// line (see gsp.Event); the mode is in ~/.go_music/next_mode.
 package recom
 
 import (

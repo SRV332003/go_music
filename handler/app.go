@@ -34,15 +34,15 @@ func Run(version string) {
 		Logs:     loadSetting("logs", "on") == "on",
 		Banner: []string{
 			"",
-			tui.AccentB.Sprint(cmdname.Name()) + tui.Muted.Sprintf(" %s  ·  %d songs in %s  ·  next song: %s",
-				version, filemanager.LenFiles(), tildePath(filemanager.MusicDir), recom.CurrentMode()),
+			tui.AccentB.Sprint(cmdname.Name()) + tui.Muted.Sprintf(" %s  ·  %d songs from %s  ·  next song: %s",
+				version, filemanager.LenFiles(), foldersText(), recom.CurrentMode()),
 			"",
 			"",
 		},
 	})
 }
 
-// loadSetting reads a one-word setting from ~/.config/dhvani/<name>.
+// loadSetting reads a one-word setting from ~/.go_music/<name>.
 func loadSetting(name, def string) string {
 	b, err := os.ReadFile(filepath.Join(filemanager.ConfigDir(), name))
 	if v := strings.TrimSpace(string(b)); err == nil && v != "" {
@@ -84,7 +84,7 @@ func loadWidth() int {
 	}
 	p, err := parsePercent(v)
 	if err != nil {
-		log.Printf("Ignoring ~/.config/dhvani/width (%q): %v", v, err)
+		log.Printf("Ignoring ~/.go_music/width (%q): %v", v, err)
 		return 0
 	}
 	return p
@@ -140,7 +140,7 @@ func previewWidth(input string) {
 }
 
 // widthCmd shows or sets the share of the terminal's width the player
-// takes. It is saved in ~/.config/dhvani/width.
+// takes. It is saved in ~/.go_music/width.
 func widthCmd(arg string) {
 	switch arg = strings.ToLower(strings.TrimSpace(arg)); arg {
 	case "":
@@ -269,4 +269,14 @@ func clock(d time.Duration) string {
 		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
 	}
 	return fmt.Sprintf("%d:%02d", s/60, s%60)
+}
+
+// foldersText names the library's folders for the banner: the one folder,
+// or how many there are.
+func foldersText() string {
+	f := filemanager.Folders()
+	if len(f) == 1 {
+		return tildePath(f[0])
+	}
+	return fmt.Sprintf("%d folders", len(f))
 }

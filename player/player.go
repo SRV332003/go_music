@@ -195,6 +195,7 @@ func iterator() beep.Streamer {
 	nextPressed = false
 	if loop && !byUser {
 		cur.loops++
+		filemanager.MarkPlayed(cur.song.Path, time.Now())
 		seeker.Seek(0)
 		return streamer
 	}
@@ -248,6 +249,7 @@ func (c *counter) Err() error { return c.s.Err() }
 func begin(song filemanager.Song, src, via string) {
 	cur.song, cur.src, cur.via, cur.start, cur.loops = song, src, via, time.Now(), 0
 	heard.n = 0
+	filemanager.MarkPlayed(song.Path, cur.start)
 }
 
 // finish records the play in progress: it ended for reason by, at
