@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/SRV332003/go_music/downloader"
 	"github.com/SRV332003/go_music/filemanager"
+	"github.com/SRV332003/go_music/models"
 	"github.com/SRV332003/go_music/player"
 
 	"github.com/eiannone/keyboard"
@@ -14,6 +15,10 @@ import (
 const maxChoices = 9
 
 func handleSearch(s string) {
+	if s == "" {
+		fmt.Println("Type something to search for, e.g. ::song name")
+		return
+	}
 	res := filemanager.Search(s)
 	res = res[:min(len(res), maxChoices)]
 	var ytres [][]string
@@ -31,16 +36,20 @@ func handleSearch(s string) {
 	}
 
 	for i, song := range res {
-		fmt.Printf("%3d. %s...\n", i+1, song.Name[:min(30, len(song.Name))])
+		fmt.Printf("%3d. %s...\n", i+1, models.Truncate(song.Name, 30))
 	}
 	for i, r := range ytres {
-		fmt.Printf("%3d. %30s\t%20s...\n", len(res)+i+1, r[1][:min(30, len(r[1]))], r[2])
+		fmt.Printf("%3d. %30s\t%20s...\n", len(res)+i+1, models.Truncate(r[1], 30), r[2])
 	}
 
 	var n int // 0-based index of the chosen item
 	for {
 		fmt.Printf("Enter your choice (1-%d, 0 to exit): ", total)
-		char, key, _ := keyboard.GetSingleKey()
+		char, key, err := keyboard.GetSingleKey()
+		if err != nil {
+			fmt.Println("\nCould not read the choice:", err)
+			return
+		}
 		if char == '0' || key == keyboard.KeyEsc {
 			fmt.Println("0")
 			return

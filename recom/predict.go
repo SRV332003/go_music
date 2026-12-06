@@ -9,10 +9,9 @@ func PlayRandom() filemanager.Song {
 	return song
 }
 
-
 // implement generalised subsequence mining algorithm
 
 func PredictNextSong(song filemanager.Song) filemanager.Song {
-	
+
 	return song
 }

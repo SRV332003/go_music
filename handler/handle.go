@@ -19,10 +19,9 @@ func HandleWordCommands(s string) {
 		downloadAndPlay(strings.TrimSpace(s[1:]))
 
 	} else {
-		command := strings.Split(s, " ")[0]
-		command = strings.ToLower(command)
-		command = strings.TrimSpace(command)
-		args := strings.Split(s, " ")[1:]
+		fields := strings.Fields(s)
+		command := strings.ToLower(fields[0])
+		args := fields[1:]
 
 		switch command {
 
@@ -31,10 +30,14 @@ func HandleWordCommands(s string) {
 		case "play":
 			playHandler(args)
 		case "cd":
-			cdHandler(args)
+			// The path is the rest of the line, so it may contain spaces.
+			cdHandler(strings.TrimSpace(s[len(fields[0]):]))
 		case "skip":
 			skipHandler(args)
-
+		case "exit":
+			// Leave command mode (as documented in Usage.md).
+		default:
+			fmt.Printf("Unknown command %q. Press h for help.\n", command)
 		}
 	}
 

@@ -3,7 +3,7 @@ package handler
 import (
 	"bufio"
 	"fmt"
-	"log"
+	"io"
 	"os"
 	"strings"
 
@@ -33,6 +33,10 @@ func HandleCommand(command rune, key keyboard.Key) (success bool) {
 	case keyboard.KeySpace:
 		pausePlayHandler(args)
 		success = false
+	case keyboard.KeyCtrlC, keyboard.KeyCtrlD:
+		// Raw mode delivers these as keys, not signals.
+		fmt.Println()
+		exitHandler(args)
 	}
 	if !success {
 		return
@@ -78,18 +82,17 @@ func HandleCommand(command rune, key keyboard.Key) (success bool) {
 	return
 }
 
+// stdin is shared by every word command, so input it reads ahead (a pasted
+// second line) is kept for the next one instead of being dropped.
+var stdin = bufio.NewReader(os.Stdin)
+
 func HandleWordInputs() {
-	bufioReader := bufio.NewReaderSize(os.Stdin, 1000)
-	str, err := bufioReader.ReadString('\n')
-	if err != nil {
-		log.Fatal(err)
+	str, err := stdin.ReadString('\n')
+	if err != nil && (err != io.EOF || str == "") {
+		// Ctrl+D or a closed stdin: cancel this command.
+		fmt.Println()
+		return
 	}
 
-	str = str[:len(str)-1]
-	str = strings.TrimSpace(str)
-	str = strings.Split(str, "\\")[0]
-	log.Println(str)
-
-	HandleWordCommands(str)
-
+	HandleWordCommands(strings.TrimSpace(str))
 }

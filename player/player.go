@@ -16,14 +16,27 @@ import (
 	"github.com/SRV332003/go_music/recom"
 )
 
+// streamer is what the pipeline plays: the decoder, resampled to
+// speakerRate when the file's rate differs. seeker and format are the
+// decoder and its format.
 var streamer beep.Streamer
 var format beep.Format
 var seeker beep.StreamSeekCloser
+var speakerRate beep.SampleRate
 var loop bool
-var volume *effects.Volume
-var ctrl *beep.Ctrl
 
-var i int
+// The pipeline's pause and volume stages live for the whole run; Play only
+// gives ctrl a new stream, so volume carries over between songs.
+var ctrl = &beep.Ctrl{}
+var volume = &effects.Volume{Streamer: ctrl, Base: 2}
+
+// fresh makes the first iterator call after Play start the song instead of
+// treating it as the end of one.
+var fresh bool
+
+// While a pipeline is playing, all the variables above are read on the
+// speaker goroutine (by iterator), so change them only under speaker.Lock
+// or after speaker.Clear. seeker is nil until the first song is played.
 
 func Play(song filemanager.Song) error {
 
@@ -32,97 +45,113 @@ func Play(song filemanager.Song) error {
 		return fmt.Errorf("song not found")
 	}
 
-	err := changeStream(song.Path)
+	s, fmtt, err := openSong(song.Path)
 	if err != nil {
 		fmt.Println("Could not open", song.Path, ":", err)
 		return err
 	}
 
-	i = 1
-
+	// Stop the old pipeline first, so its iterator can no longer run while
+	// the globals change.
 	speaker.Clear()
-	speaker.Init(format.SampleRate, format.SampleRate.N(time.Second/10))
-	speaker.Play(volume)
 
-	ChangeVolume(0)
+	// The speaker can only be initialised once (later Init calls fail), so
+	// it keeps the first song's rate and other songs are resampled to it.
+	if speakerRate == 0 {
+		if err := speaker.Init(fmtt.SampleRate, fmtt.SampleRate.N(time.Second/10)); err != nil {
+			s.Close()
+			fmt.Println("Could not open audio output:", err)
+			return err
+		}
+		speakerRate = fmtt.SampleRate
+	}
+
+	setStream(s, fmtt)
+	fresh = true
+	ctrl.Streamer, ctrl.Paused = beep.Iterate(iterator), false
+	speaker.Play(volume)
 
 	fmt.Println("Playing", song.ID, "\b..", song.Name)
 	// filemanager.UpdateUsage(song)
 
-	return err
+	return nil
 }
 
 func PausePlay() {
-	speaker.Lock()
-	if ctrl.Paused {
-		ctrl.Paused = false
-	} else {
-		ctrl.Paused = true
+	if seeker == nil {
+		fmt.Println("\rNothing is playing")
+		return
 	}
+	speaker.Lock()
+	ctrl.Paused = !ctrl.Paused
 	speaker.Unlock()
 }
 
 func Skip(t int) {
-	// log.Println("Skipping", t)
+	if seeker == nil {
+		return
+	}
 	speaker.Lock()
 	targetSeek := min(seeker.Len()-1, seeker.Position()+(t*format.SampleRate.N(time.Second)))
 	targetSeek = max(0, targetSeek)
-	// log.Println(targetSeek, seeker.Len(), seeker.Position()+t*format.SampleRate.N(time.Second))
 	err := seeker.Seek(targetSeek)
+	speaker.Unlock()
 	if err != nil {
 		log.Println(err)
 	}
-	speaker.Unlock()
-
 }
 
-// changeStream opens file and makes it the current stream. On error the
-// current stream is left untouched.
-func changeStream(file string) error {
+// openSong opens and decodes file without touching the current stream.
+func openSong(file string) (beep.StreamSeekCloser, beep.Format, error) {
 	f, err := os.Open(file)
 	if err != nil {
-		return err
+		return nil, beep.Format{}, err
 	}
 	s, fmtt, err := mp3.Decode(f)
 	if err != nil {
 		f.Close()
-		return err
+		return nil, beep.Format{}, err
 	}
-	streamer, seeker, format = s, s, fmtt
-	ctrl = &beep.Ctrl{Streamer: beep.Iterate(iterator), Paused: false}
-	prevVolume := 0.0
-	if volume != nil {
-		prevVolume = volume.Volume
-	}
-	volume = &effects.Volume{
-		Streamer: ctrl,
-		Base:     2,
-		Volume:   float64(prevVolume),
-		Silent:   false,
-	}
-	return nil
+	return s, fmtt, nil
 }
 
+// setStream makes s the current stream, closing the previous decoder, and
+// resamples it if the speaker's rate differs from the file's.
+func setStream(s beep.StreamSeekCloser, fmtt beep.Format) {
+	if seeker != nil {
+		seeker.Close()
+	}
+	seeker, format = s, fmtt
+	streamer = s
+	if fmtt.SampleRate != speakerRate {
+		streamer = beep.Resample(4, fmtt.SampleRate, speakerRate, s)
+	}
+}
+
+// iterator runs on the speaker goroutine, under the speaker lock, each time
+// the current stream ends.
 func iterator() beep.Streamer {
 
-	// log.Println("Iterator called", i)
-	if i == 2 {
-		i = 0
-		// log.Println("Paused restored")
-		return streamer
-	} else if i == 1 || loop {
-		i = 0
+	if fresh || loop {
+		fresh = false
 		seeker.Seek(0)
-		// log.Println("Looping")
 		return streamer
 	}
 
 	song := recom.PlayRandom()
-	if err := changeStream(song.Path); err != nil {
+	if song.Path == "" { // empty library: keep playing the current song
+		seeker.Seek(0)
+		return streamer
+	}
+	s, fmtt, err := openSong(song.Path)
+	if err != nil {
 		fmt.Println("\rCould not open", song.Path, ":", err)
 		seeker.Seek(0) // keep playing the current song
 		return streamer
 	}
+	// Keep ctrl and volume: they are what the speaker is playing, so pause
+	// and volume keep working across the change.
+	setStream(s, fmtt)
 	fmt.Println("\rPlaying", song)
 	fmt.Print(color.CyanString("dhvani > "))
 
@@ -142,22 +171,21 @@ func GetLoop() bool {
 }
 
 func Next() {
+	if seeker == nil {
+		return
+	}
+	speaker.Lock()
 	seeker.Seek(seeker.Len())
-	// log.Println(seeker.Position(), seeker.Len())
+	speaker.Unlock()
 }
 
 func ChangeVolume(n float64) {
-	// log.Println("Changing volume to", volume.Volume+n)
-	if volume.Volume+n >= 1 {
-		// log.Println("Volume too high")
-		n = 0
-	}
-	if volume.Volume+n < -6 {
-		// log.Println("Volume too low")
-		n = 0
+	if seeker == nil {
+		return
 	}
 	speaker.Lock()
-	volume.Volume += float64(n)
+	if v := volume.Volume + n; v < 1 && v >= -6 {
+		volume.Volume = v
+	}
 	speaker.Unlock()
-
 }
