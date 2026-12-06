@@ -5,18 +5,18 @@
 class GoMusic < Formula
   desc "A perfect music companion for you and your Terminal.🔥🔥"
   homepage "https://github.com/srv332003/go_music"
-  version "1.0.5"
+  version "1.1.0"
   license "MIT"
 
   depends_on "ffmpeg" if OS.mac?
   depends_on "yt-dlp" if OS.mac?
   depends_on :macos
 
-  on_arm do
-    url "https://github.com/SRV332003/go_music/releases/download/v1.0.5/go_music_Darwin_arm64.tar.gz"
-    sha256 "8befd02f97da8ee9872f113b60fc1a0e7e653cb57ff1b574b111377f287b5cff"
+  if Hardware::CPU.arm?
+    url "https://github.com/SRV332003/go_music/releases/download/v1.1.0/go_music_Darwin_arm64.tar.gz"
+    sha256 "546a18815884f115d10edf05948ed1384faa1282eb9dd84abb227e1a37290075"
 
-    def install
+    define_method(:install) do
       bin.install "go_music"
     end
   end
