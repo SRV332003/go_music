@@ -76,17 +76,19 @@ func Skip(t int) {
 
 }
 
-func changeStream(file string) (err error) {
-
+// changeStream opens file and makes it the current stream. On error the
+// current stream is left untouched.
+func changeStream(file string) error {
 	f, err := os.Open(file)
 	if err != nil {
-		return
+		return err
 	}
-	streamer, format, err = mp3.Decode(f)
+	s, fmtt, err := mp3.Decode(f)
 	if err != nil {
-		return
+		f.Close()
+		return err
 	}
-	seeker = streamer.(beep.StreamSeekCloser)
+	streamer, seeker, format = s, s, fmtt
 	ctrl = &beep.Ctrl{Streamer: beep.Iterate(iterator), Paused: false}
 	prevVolume := 0.0
 	if volume != nil {
@@ -98,8 +100,7 @@ func changeStream(file string) (err error) {
 		Volume:   float64(prevVolume),
 		Silent:   false,
 	}
-	return err
-
+	return nil
 }
 
 func iterator() beep.Streamer {
@@ -117,7 +118,11 @@ func iterator() beep.Streamer {
 	}
 
 	song := recom.PlayRandom()
-	changeStream(song.Path)
+	if err := changeStream(song.Path); err != nil {
+		fmt.Println("\rCould not open", song.Path, ":", err)
+		seeker.Seek(0) // keep playing the current song
+		return streamer
+	}
 	fmt.Println("\rPlaying", song)
 	fmt.Print(color.CyanString("dhvani > "))
 

@@ -2,11 +2,12 @@ package handler
 
 import (
 	"fmt"
+	"github.com/SRV332003/go_music/downloader"
 	"github.com/SRV332003/go_music/filemanager"
 	"github.com/SRV332003/go_music/player"
 	"os"
 	"os/exec"
-	"runtime"
+	"path/filepath"
 
 	"github.com/eiannone/keyboard"
 
@@ -129,11 +130,26 @@ cd <full-directory-path> --> changes the music directory and reloads the files
 skip <second>            --> skip the current song by given seconds (default = 10sec)
 ls                       --> shows all songs in music directory with ids
 play <id>                --> play the song with given id`)
-	if runtime.GOOS == "windows" {
+	if notices := bundledNotices(); notices != "" {
 		fmt.Print("\n\nThis software uses libraries from the FFmpeg project under the LGPLv3, and yt-dlp (GPLv3+).\n" +
-			"Licenses and source locations: <install dir>\\deps\\licenses\\THIRD_PARTY_NOTICES.txt")
+			"Licenses and source locations: " + notices)
 	}
 	fmt.Print("\n\nPress any key to continue...")
 	keyboard.GetSingleKey()
 	ClearScr()
+}
+
+// bundledNotices returns the path of the third-party notices file installed
+// alongside bundled yt-dlp/FFmpeg (the Windows MSI), or "" when the tools come
+// from the system instead.
+func bundledNotices() string {
+	dir := downloader.BundledDir()
+	if dir == "" {
+		return ""
+	}
+	p := filepath.Join(dir, "licenses", "THIRD_PARTY_NOTICES.txt")
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
 }
