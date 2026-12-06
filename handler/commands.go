@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -311,6 +312,9 @@ func help() {
 	b.WriteString(k("space", "pause / resume"))
 	b.WriteString(k("← →", "seek 10 seconds"))
 	b.WriteString(k("↑ ↓", "volume"))
+	if runtime.GOOS == "darwin" {
+		b.WriteString(k("F7 F8 F9", "media keys, from any app: restart / pause / next"))
+	}
 	b.WriteString(tui.AccentB.Sprint("Commands") + "\n")
 	for _, c := range commands {
 		if !c.hidden {

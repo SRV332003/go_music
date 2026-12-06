@@ -137,6 +137,20 @@ func Skip(t int) {
 	}
 }
 
+// SeekTo moves to position d of the current song.
+func SeekTo(d time.Duration) {
+	if seeker == nil {
+		return
+	}
+	speaker.Lock()
+	to := min(seeker.Len()-1, max(0, format.SampleRate.N(d)))
+	err := seeker.Seek(to)
+	speaker.Unlock()
+	if err != nil {
+		tui.Println(err)
+	}
+}
+
 // openSong opens and decodes file without touching the current stream.
 func openSong(file string) (beep.StreamSeekCloser, beep.Format, error) {
 	f, err := os.Open(file)

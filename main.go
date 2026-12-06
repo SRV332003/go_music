@@ -12,6 +12,7 @@ import (
 	"github.com/SRV332003/go_music/cmdname"
 	"github.com/SRV332003/go_music/filemanager"
 	"github.com/SRV332003/go_music/handler"
+	"github.com/SRV332003/go_music/mediakeys"
 	"github.com/SRV332003/go_music/recom"
 	"github.com/SRV332003/go_music/tui"
 )
@@ -95,7 +96,9 @@ func main() {
 		tui.Post(handler.Quit)
 	}()
 
-	handler.Run(shortVersion())
+	// macOS delivers media keys only to a Cocoa run loop on the main
+	// thread, so the UI runs on another goroutine.
+	mediakeys.RunMain(func() { handler.Run(shortVersion()) })
 }
 
 // shortVersion is the version for the banner, e.g. v1.3.0.

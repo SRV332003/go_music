@@ -38,6 +38,9 @@ Downloads and YouTube searches run in the background: you can keep typing and pl
 - **`Left`/`Right Arrow`**: seek 10 seconds back / forward.
 - **`Up`/`Down Arrow`**: volume up / down.
 
+### Media keys (macOS)
+The keyboard's play/pause (`F8`) and next (`F9`) keys, headphone buttons and the Now Playing widget in Control Center work while the player runs, even when the terminal is not in front. Previous (`F7`) starts the song again. Like any other player, it gets the keys once it has started playing a song; if another app (a browser tab, Music) starts playing after it, that app gets them until the player plays again.
+
 ## Commands
 - **`/play <id|name>`**: play the song with that id (see `/ls`) or the best match for a name.
 - **`/next`**: play the next song (chosen by the [next song mode](#next-song-mode)), even when loop is on.
