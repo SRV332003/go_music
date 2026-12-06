@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/SRV332003/go_music/cmdname"
 	"github.com/SRV332003/go_music/downloader"
@@ -43,7 +44,9 @@ func init() {
 		{name: "loop", desc: "repeat this song", run: loopCmd},
 		{name: "mode", args: "[random|gsp|mix]", desc: "how the next song is chosen", run: modeCmd},
 		{name: "skip", args: "<sec>", desc: "seek by seconds, negative goes back", run: skipCmd},
-		{name: "ls", desc: "list your songs with their ids", run: func(string) { filemanager.ListFiles() }},
+		{name: "ls", desc: "browse the library: type to filter, enter plays, ctrl+q queues", run: libraryCmd},
+		{name: "queue", args: "[id|name|remove <n>|clear]", desc: "songs to play next, before the picks; alone, list them", run: queueCmd},
+		{name: "stats", desc: "your top songs, when you listen, your phase", run: statsCmd},
 		{name: "import", args: "[folder]", desc: "add a folder's songs to the library; alone, rescan all folders", run: importCmd},
 		{name: "forget", args: "<folder>", desc: "remove an imported folder from the library (files stay)", needsArg: true, run: forgetCmd},
 		{name: "folders", desc: "list the imported folders", run: foldersCmd},
@@ -51,10 +54,15 @@ func init() {
 		{name: "alias", args: "[name|remove]", desc: "the custom command name", run: aliasCmd},
 		{name: "width", args: "[percent|default]", desc: "how much of the terminal's width the player takes", run: widthCmd},
 		{name: "logs", args: "[on|off]", desc: "show or hide the logs box", run: logsCmd},
+		{name: "theme", args: "[name]", desc: "the colors: cyan, warm, mono, contrast", run: themeCmd},
+		{name: "viz", args: "[on|off]", desc: "the spectrum on the now-playing card", run: toggle("viz", &vizOn, "Spectrum", nil)},
+		{name: "upnext", args: "[on|off]", desc: "the songs coming next, under the card", run: toggle("upnext", &upNextOn, "Up next", nil)},
+		{name: "mouse", args: "[on|off]", desc: "click to seek or play, wheel to scroll (shift/option-drag selects text)", run: toggle("mouse", &mouseOn, "Mouse", tui.SetMouse)},
 		{name: "clear", desc: "clear the output", run: func(string) { tui.Clear() }},
 		{name: "help", desc: "show what you can do", run: func(string) { help() }},
 		{name: "quit", desc: "exit the player (ctrl+c)", run: func(string) { Quit() }},
 		{name: "yt", args: "<query>", desc: "search YouTube", hidden: true, run: youtubeSearch},
+		{name: "library", hidden: true, run: libraryCmd},
 		{name: "exit", hidden: true, run: func(string) { Quit() }},
 	}
 }
@@ -284,6 +292,17 @@ func youtubeSearch(q string) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := tui.Busy("searching YouTube…", cancel)
+	// One history line: the search, then how it went.
+	line := tui.TakeEcho()
+	say := func(s string) {
+		s = tui.Red.Sprint("⌕ ") + tui.Muted.Sprint("YouTube: "+q) + tui.Sep + tui.Dim.Sprint(s+"  "+time.Now().Format("15:04"))
+		if line != nil {
+			line.Set(s)
+		} else {
+			line = tui.AddLine(s)
+		}
+	}
+	say("searching…")
 	go func() {
 		res, err := downloader.FetchSearch(ctx, q, ytResults)
 		done()
@@ -291,26 +310,45 @@ func youtubeSearch(q string) {
 		tui.Post(func() {
 			switch {
 			case err == downloader.ErrCanceled:
-				tui.Println(tui.Muted.Sprint("YouTube search canceled."))
+				say("canceled")
 			case err != nil:
+				say("failed")
 				tui.Println("YouTube search failed:", err)
 			case len(res) == 0:
-				tui.Printf("No YouTube results for %q.\n", q)
+				say("no results")
 			default:
+				say(fmt.Sprintf("%d results", len(res)))
 				rows := make([]tui.Row, len(res))
 				for i, r := range res {
-					rows[i] = tui.Row{
-						Name: r.Title, Desc: r.Channel, Meta: r.Duration,
-						Line: q,
-						Run:  "/download " + r.URL,
-						Echo: "download: " + r.Title,
-					}
+					rows[i] = ytRow(q, r)
 					ytTitles.Store(r.URL, r.Title)
 				}
 				tui.Pin(q, rows)
 			}
 		})
 	}()
+}
+
+// longVideo is when a result is likely a mix or a loop, not a song.
+const longVideo = 15 * 60
+
+// ytRow is the row of a YouTube result: its title, channel and views, and
+// its length (marked when it is long enough to be a mix or a loop).
+func ytRow(q string, r downloader.Result) tui.Row {
+	desc := r.Channel
+	if v := views(r.Views); v != "" {
+		desc = strings.TrimPrefix(desc+" · "+v, " · ")
+	}
+	meta := r.Duration
+	if r.Seconds >= longVideo {
+		meta = tui.Warn.Sprint("long " + r.Duration)
+	}
+	return tui.Row{
+		Name: r.Title, Desc: desc, Meta: meta,
+		Line: q,
+		Run:  "/download " + r.URL,
+		Echo: "download: " + r.Title,
+	}
 }
 
 // ytTitles remembers result titles by URL, to name downloads.
@@ -340,13 +378,28 @@ func download(url, title string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	job := tui.StartJob(tui.Accent.Sprint("↓ ")+tui.Truncate(title, 40), cancel)
 	job.Progress(tui.Muted.Sprint("starting…"))
+	// The history line follows the download in place, then becomes the
+	// song playing.
+	name := title
+	line := tui.TakeEcho()
+	say := func(s string) {
+		s = tui.Accent.Sprint("↓ ") + name + tui.Sep + s
+		if line != nil {
+			line.Set(s)
+		} else {
+			line = tui.AddLine(s)
+		}
+	}
+	say(tui.Dim.Sprint("starting…"))
 	go func() {
 		dest, err := downloader.Getfile(ctx, url, func(f float64, speed string) {
 			if f < 0 {
 				job.Progress(tui.Muted.Sprint("converting to mp3…"))
+				say(tui.Dim.Sprint("converting…")) // line is set by now; Set is safe here
 				return
 			}
 			job.Progress(tui.Bar(f, 24) + tui.Muted.Sprintf("  %3.0f%%  %s", f*100, speed))
+			say(tui.Dim.Sprintf("%3.0f%%  %s", f*100, speed))
 		})
 		job.Done()
 		cancel()
@@ -354,12 +407,13 @@ func download(url, title string) {
 			downloading = false
 			switch {
 			case err == downloader.ErrCanceled:
-				tui.Println(tui.Muted.Sprint("Download canceled."))
+				say(tui.Muted.Sprint("canceled"))
 			case err != nil:
+				say(tui.Red.Sprint("failed"))
 				tui.Println("Download failed:", err)
 			default:
-				tui.Println(tui.Accent.Sprint("✓ ") + "saved " + filepath.Base(dest))
-				player.Play(filemanager.AddSong(dest))
+				tui.Flash("saved to " + tildePath(filepath.Dir(dest)))
+				tui.WithEcho(line, func() { player.PlayWhy(filemanager.AddSong(dest), "downloaded") })
 			}
 		})
 	}()
@@ -376,13 +430,15 @@ func help() {
 	b.WriteString(k("a link", "download it and play it"))
 	b.WriteString(tui.AccentB.Sprint("Keys") + "\n")
 	b.WriteString(k("enter", "run the highlighted row (or what you typed)"))
+	b.WriteString(k("ctrl+q", "queue the highlighted song (it plays after this one); alt/option+enter too"))
 	b.WriteString(k("tab  →", "complete without running"))
 	b.WriteString(k("↑ ↓", "move in the list"))
 	b.WriteString(k("esc", "close the list, then clear the input"))
 	b.WriteString(k("ctrl+c", "clear the input; cancel a download; on empty input, quit"))
 	b.WriteString(k("ctrl+p ctrl+n", "earlier lines you entered"))
-	b.WriteString(k("pgup pgdn", "scroll the output (alt+pgup/pgdn: the logs)"))
+	b.WriteString(k("pgup pgdn", "scroll the output (alt+pgup/pgdn: the logs); or scroll with the trackpad or wheel"))
 	b.WriteString(k("shift+← →", "make the player narrower / wider (saved)"))
+	b.WriteString(k("mouse", "click the progress bar to seek, a row to run it, an up-next song to play it; wheel scrolls"))
 	b.WriteString(tui.AccentB.Sprint("When the input is empty") + "\n")
 	b.WriteString(k("space", "pause / resume"))
 	b.WriteString(k("← →", "seek 10 seconds"))

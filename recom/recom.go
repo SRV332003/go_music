@@ -250,22 +250,121 @@ func Close() {
 	}
 }
 
-// Next chooses the song to play after current. via is how (gsp.ViaRandom,
-// ViaHabit or ViaPhase) and label says it for the user, e.g. "habit, phase
-// 2". It returns an empty Song when the library is empty. It is called from
-// the speaker goroutine.
-func Next(current filemanager.Song) (song filemanager.Song, via, label string) {
-	mu.Lock()
-	m, md := model, mode
-	ctx := append([]string(nil), session...)
-	avoid := map[string]bool{current.Path: true}
-	for _, p := range recent {
-		avoid[p] = true
-	}
-	useGSP := md == GSP || (md == Mix && rng.Intn(2) == 0)
-	mu.Unlock()
-	log.Printf("recom: next after %q, mode %s, habits=%v, context %d songs", filemanager.Title(current.Name), md, useGSP, len(ctx))
+// Pick is a song chosen to play next.
+type Pick struct {
+	Song  filemanager.Song
+	Src   string // gsp.User for a song the user queued, else gsp.Auto
+	Via   string // gsp.ViaRandom, ViaHabit, ViaPhase, or ViaQueue
+	Label string // how it was chosen, for the user: "queued", "habit, phase 2"...
+}
 
+// ViaQueue marks a song the user queued (it is recorded as their pick).
+const ViaQueue = "queue"
+
+// aheadLen is how many songs are chosen ahead, so the UI can show what
+// comes next and it is what then plays.
+const aheadLen = 3
+
+var (
+	queue      []filemanager.Song // songs the user queued, in order
+	ahead      []Pick             // songs chosen to follow aheadAfter
+	aheadAfter string             // the song ahead follows
+)
+
+// Next chooses the song to play after current: the first queued song, else
+// the first song chosen ahead (UpNext shows them), else a new choice. It
+// returns an empty Song when the library is empty. It is called from the
+// speaker goroutine.
+func Next(current filemanager.Song) Pick {
+	mu.Lock()
+	defer mu.Unlock()
+	for len(queue) > 0 {
+		s := queue[0]
+		queue = queue[1:]
+		if song, ok := filemanager.SongByPath(s.Path); ok {
+			if aheadAfter == current.Path {
+				aheadAfter = song.Path // what was chosen ahead still follows
+			}
+			log.Printf("recom: next %q from the queue", filemanager.Title(song.Name))
+			return Pick{Song: song, Src: gsp.User, Via: ViaQueue, Label: "queued"}
+		}
+	}
+	fillAhead(current)
+	for len(ahead) > 0 {
+		p := ahead[0]
+		ahead = ahead[1:]
+		aheadAfter = p.Song.Path
+		if song, ok := filemanager.SongByPath(p.Song.Path); ok {
+			p.Song = song
+			log.Printf("recom: next %q (%s, mode %s, context %d songs)", filemanager.Title(song.Name), p.Label, mode, len(session))
+			return p
+		}
+	}
+	return Pick{Src: gsp.Auto, Via: gsp.ViaRandom, Label: "random"}
+}
+
+// UpNext is what plays after current: the queued songs, then up to n
+// chosen ahead (which Next then plays, unless the user picks another song).
+// It is called from the UI goroutine.
+func UpNext(current filemanager.Song, n int) []Pick {
+	mu.Lock()
+	defer mu.Unlock()
+	var out []Pick
+	for _, s := range queue {
+		out = append(out, Pick{Song: s, Src: gsp.User, Via: ViaQueue, Label: "queued"})
+	}
+	if current.Path != "" {
+		fillAhead(current)
+		out = append(out, ahead...)
+	}
+	return out[:min(n, len(out))]
+}
+
+// fillAhead makes ahead the songs to follow current: kept when it was
+// chosen for it, else chosen again. Call with mu held.
+func fillAhead(current filemanager.Song) {
+	if current.Path == "" {
+		return
+	}
+	if aheadAfter != current.Path {
+		ahead, aheadAfter = nil, current.Path
+	}
+	// Each choice follows the ones before it: they join the context and
+	// are not chosen twice.
+	// taken (playing, queued, up next) is never chosen; recent songs are
+	// avoided while there are others.
+	ctx := append([]string(nil), session...)
+	taken := map[string]bool{current.Path: true}
+	for _, s := range queue {
+		taken[s.Path] = true
+		ctx = append(ctx, s.Path)
+	}
+	for _, p := range ahead {
+		taken[p.Song.Path] = true
+		ctx = append(ctx, p.Song.Path)
+	}
+	for len(ahead) < aheadLen {
+		avoid := map[string]bool{}
+		for p := range taken {
+			avoid[p] = true
+		}
+		for _, p := range recent {
+			avoid[p] = true
+		}
+		p := choose(current, ctx, avoid, taken)
+		if p.Song.Path == "" || taken[p.Song.Path] {
+			return // a library too small to fill the list
+		}
+		ahead = append(ahead, p)
+		taken[p.Song.Path] = true
+		ctx = append(ctx, p.Song.Path)
+	}
+}
+
+// choose picks one song after the songs in ctx, none of avoid. Call with
+// mu held.
+func choose(current filemanager.Song, ctx []string, avoid, taken map[string]bool) Pick {
+	useGSP := mode == GSP || (mode == Mix && rng.Intn(2) == 0)
 	if useGSP {
 		skip := func(p string) bool {
 			if avoid[p] {
@@ -274,24 +373,106 @@ func Next(current filemanager.Song) (song filemanager.Song, via, label string) {
 			_, ok := filemanager.SongByPath(p)
 			return !ok
 		}
-		mu.Lock()
-		path, why := m.Predict(ctx, skip, rng)
-		mu.Unlock()
+		path, why := model.Predict(ctx, skip, rng)
 		if song, ok := filemanager.SongByPath(path); ok && path != "" {
 			if why.Pattern {
-				return song, gsp.ViaHabit, fmt.Sprintf("habit, phase %d", why.Phase)
+				return Pick{Song: song, Src: gsp.Auto, Via: gsp.ViaHabit, Label: fmt.Sprintf("habit, phase %d", why.Phase)}
 			}
-			return song, gsp.ViaPhase, fmt.Sprintf("phase %d", why.Phase)
+			return Pick{Song: song, Src: gsp.Auto, Via: gsp.ViaPhase, Label: fmt.Sprintf("phase %d", why.Phase)}
 		}
 	}
-	return randomSong(avoid), gsp.ViaRandom, "random"
+	return Pick{Song: randomSong(avoid, taken), Src: gsp.Auto, Via: gsp.ViaRandom, Label: "random"}
 }
 
-// randomSong returns a random song, trying not to pick one in avoid.
-func randomSong(avoid map[string]bool) filemanager.Song {
+// Enqueue adds song to the end of the queue and returns its place (1-based).
+func Enqueue(song filemanager.Song) int {
+	mu.Lock()
+	defer mu.Unlock()
+	queue = append(queue, song)
+	// A song chosen ahead now plays from the queue: it is not chosen twice.
+	for i, p := range ahead {
+		if p.Song.Path == song.Path {
+			ahead = append(ahead[:i:i], ahead[i+1:]...)
+			break
+		}
+	}
+	return len(queue)
+}
+
+// Queue is the songs queued, in order.
+func Queue() []filemanager.Song {
+	mu.Lock()
+	defer mu.Unlock()
+	return append([]filemanager.Song(nil), queue...)
+}
+
+// Unqueue removes the i-th (1-based) queued song and returns it.
+func Unqueue(i int) (filemanager.Song, bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	if i < 1 || i > len(queue) {
+		return filemanager.Song{}, false
+	}
+	s := queue[i-1]
+	queue = append(queue[:i-1], queue[i:]...)
+	return s, true
+}
+
+// ClearQueue empties the queue and returns how many songs it held.
+func ClearQueue() int {
+	mu.Lock()
+	defer mu.Unlock()
+	n := len(queue)
+	queue = nil
+	return n
+}
+
+// Reshuffle drops the songs chosen ahead, so they are chosen again.
+func Reshuffle() {
+	mu.Lock()
+	ahead, aheadAfter = nil, ""
+	mu.Unlock()
+}
+
+// History is a copy of the listening history, oldest first.
+func History() []gsp.Event {
+	mu.Lock()
+	defer mu.Unlock()
+	return append([]gsp.Event(nil), events...)
+}
+
+// Phase describes the phase the listening is in now, or "" with none.
+func Phase() string {
+	mu.Lock()
+	defer mu.Unlock()
+	p := model.Current
+	if p == nil {
+		return ""
+	}
+	return fmt.Sprintf("phase %d of %d · since %s · %d songs, %d habits",
+		p.ID, len(model.Phases), p.First.Format("Jan 2006"), len(p.Songs), p.Patterns)
+}
+
+// randomSong returns a random song not in avoid; when every song is (a
+// small library), one not in must, else any song.
+func randomSong(avoid, must map[string]bool) filemanager.Song {
 	song := filemanager.GetRandom()
 	for i := 0; i < 5 && avoid[song.Path]; i++ {
 		song = filemanager.GetRandom()
+	}
+	if !avoid[song.Path] {
+		return song
+	}
+	for _, skip := range []map[string]bool{avoid, must} {
+		var free []filemanager.Song
+		for _, s := range filemanager.Songs() {
+			if !skip[s.Path] {
+				free = append(free, s)
+			}
+		}
+		if len(free) > 0 {
+			return free[rng.Intn(len(free))]
+		}
 	}
 	return song
 }
@@ -305,6 +486,7 @@ func SetMode(m Mode) error {
 	}
 	mu.Lock()
 	mode = m
+	ahead, aheadAfter = nil, "" // chosen in the old mode
 	mu.Unlock()
 	if err := os.MkdirAll(filemanager.ConfigDir(), 0777); err != nil {
 		return err

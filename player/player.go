@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/gopxl/beep"
@@ -43,6 +44,7 @@ var cur struct {
 	song  filemanager.Song
 	src   string // gsp.User or gsp.Auto
 	via   string // for gsp.Auto: how it was chosen
+	why   string // how it was chosen, for the user
 	start time.Time
 	loops int
 }
@@ -61,12 +63,16 @@ var fresh bool
 // or after speaker.Clear. seeker is nil until the first song is played.
 
 // Play plays a song the user picked.
-func Play(song filemanager.Song) error { return play(song, gsp.User, "") }
+func Play(song filemanager.Song) error { return play(song, gsp.User, "", "you picked") }
+
+// PlayWhy plays a song the user picked, saying why in the history line
+// ("downloaded").
+func PlayWhy(song filemanager.Song, why string) error { return play(song, gsp.User, "", why) }
 
 // PlayRandom plays a song the player picked at random (the r key).
-func PlayRandom(song filemanager.Song) error { return play(song, gsp.Auto, gsp.ViaRandom) }
+func PlayRandom(song filemanager.Song) error { return play(song, gsp.Auto, gsp.ViaRandom, "random") }
 
-func play(song filemanager.Song, src, via string) error {
+func play(song filemanager.Song, src, via, why string) error {
 
 	if song.Path == "" {
 		tui.Println("Song not found")
@@ -101,16 +107,24 @@ func play(song filemanager.Song, src, via string) error {
 	setStream(s, fmtt)
 	fresh, nextPressed = true, false
 	ctrl.Streamer, ctrl.Paused = beep.Iterate(iterator), false
-	begin(song, src, via)
+	begin(song, src, via, why)
 	speaker.Play(volume)
 
-	why := "you picked"
-	if src == gsp.Auto {
-		why = "random"
+	line := PlayLine(song, why)
+	if l := tui.TakeEcho(); l != nil {
+		l.Set(line) // "› play …" becomes the play itself
+	} else {
+		tui.AddLine(line)
 	}
-	tui.Println(tui.Accent.Sprint("▶ ") + filemanager.Title(song.Name) + "  " + tui.Dim.Sprint(why))
 
 	return nil
+}
+
+// PlayLine is the history line for a play of song: the song, and on the
+// right why it plays and when it started.
+func PlayLine(song filemanager.Song, why string) string {
+	s := tui.Accent.Sprint("▶ ") + tui.Bold.Sprint(filemanager.Title(song.Name))
+	return s + tui.Sep + tui.Dim.Sprint(why+"  "+time.Now().Format("15:04"))
 }
 
 func PausePlay() {
@@ -121,6 +135,20 @@ func PausePlay() {
 	speaker.Lock()
 	ctrl.Paused = !ctrl.Paused
 	speaker.Unlock()
+}
+
+// SeekFraction moves to a fraction (0-1) of the song (a click on the bar).
+func SeekFraction(f float64) {
+	if seeker == nil {
+		return
+	}
+	speaker.Lock()
+	to := int(max(0, min(1, f)) * float64(seeker.Len()-1))
+	err := seeker.Seek(max(0, to))
+	speaker.Unlock()
+	if err != nil {
+		tui.Println(err)
+	}
 }
 
 func Skip(t int) {
@@ -204,13 +232,14 @@ func iterator() beep.Streamer {
 	if byUser {
 		at, by = nextAt, gsp.Next
 	}
-	prev, prevSrc, prevVia := cur.song, cur.src, cur.via
+	prev, prevSrc, prevVia, prevWhy := cur.song, cur.src, cur.via, cur.why
 	finish(by, at)
 
-	song, via, why := recom.Next(prev)
+	pick := recom.Next(prev)
+	song, via, why := pick.Song, pick.Via, pick.Label
 	if song.Path == "" { // empty library: keep playing the current song
 		seeker.Seek(0)
-		begin(prev, prevSrc, prevVia)
+		begin(prev, prevSrc, prevVia, prevWhy)
 		return streamer
 	}
 	s, fmtt, err := openSong(song.Path)
@@ -218,15 +247,15 @@ func iterator() beep.Streamer {
 		tui.Println("Could not open", song.Path, ":", err)
 		recom.Unplayable(song.Path)
 		seeker.Seek(0) // keep playing the current song
-		begin(prev, prevSrc, prevVia)
+		begin(prev, prevSrc, prevVia, prevWhy)
 		return streamer
 	}
 	// Keep ctrl and volume: they are what the speaker is playing, so pause
 	// and volume keep working across the change.
 	log.Printf("player: next %s (%d Hz) via %s", filepath.Base(song.Path), fmtt.SampleRate, via)
 	setStream(s, fmtt)
-	begin(song, gsp.Auto, via)
-	tui.Println(tui.Accent.Sprint("▶ ") + filemanager.Title(song.Name) + "  " + tui.Dim.Sprint(why))
+	begin(song, pick.Src, via, why)
+	tui.AddLine(PlayLine(song, why))
 
 	return streamer
 }
@@ -240,14 +269,67 @@ type counter struct {
 func (c *counter) Stream(samples [][2]float64) (int, bool) {
 	n, ok := c.s.Stream(samples)
 	c.n += n
+	tap.write(samples[:n])
 	return n, ok
+}
+
+// tap keeps the latest samples played (mono), for the visualizer. The
+// speaker goroutine writes it on every buffer; the UI reads it. Its lock is
+// only held to copy, so the speaker never waits long.
+var tap tapRing
+
+type tapRing struct {
+	mu    sync.Mutex
+	buf   [1 << 14]float64
+	head  int // samples written since the start
+	at    time.Time
+	chunk int // samples in the last write
+}
+
+func (t *tapRing) write(s [][2]float64) {
+	t.mu.Lock()
+	for _, v := range s {
+		t.buf[t.head%len(t.buf)] = (v[0] + v[1]) / 2
+		t.head++
+	}
+	t.at, t.chunk = time.Now(), len(s)
+	t.mu.Unlock()
+}
+
+// Samples fills dst with the samples being heard now, ending at about
+// what comes out of the speakers (the speaker reads a buffer ahead of
+// what plays). It returns the sample rate, and live is false when nothing
+// has played lately (paused, stopped).
+func Samples(dst []float64) (rate int, live bool) {
+	tap.mu.Lock()
+	defer tap.mu.Unlock()
+	if speakerRate == 0 || tap.head == 0 {
+		return int(speakerRate), false
+	}
+	rate = int(speakerRate)
+	since := time.Since(tap.at)
+	// The speaker took the last chunk ahead of time and plays it from then
+	// on: what is heard is behind the head by the buffer, less the time
+	// since that chunk was taken.
+	lag := rate/10 - int(since.Seconds()*float64(rate))
+	end := tap.head - max(0, lag)
+	end = max(min(end, tap.head), tap.head-len(tap.buf)+len(dst))
+	for i := range dst {
+		j := end - len(dst) + i
+		if j < 0 {
+			dst[i] = 0
+			continue
+		}
+		dst[i] = tap.buf[j%len(tap.buf)]
+	}
+	return rate, since < 250*time.Millisecond
 }
 
 func (c *counter) Err() error { return c.s.Err() }
 
 // begin starts recording a play of song.
-func begin(song filemanager.Song, src, via string) {
-	cur.song, cur.src, cur.via, cur.start, cur.loops = song, src, via, time.Now(), 0
+func begin(song filemanager.Song, src, via, why string) {
+	cur.song, cur.src, cur.via, cur.why, cur.start, cur.loops = song, src, via, why, time.Now(), 0
 	heard.n = 0
 	filemanager.MarkPlayed(song.Path, cur.start)
 }
@@ -332,7 +414,9 @@ func ChangeVolume(n float64) {
 
 // State is what the status line shows.
 type State struct {
-	Title    string // "" when nothing is playing
+	Song     filemanager.Song // the song playing; no Path when nothing is
+	Why      string           // why it plays: "you picked", "random", "habit, phase 2"...
+	Title    string           // "" when nothing is playing
 	Pos, Len time.Duration
 	Paused   bool
 	Loop     bool
@@ -348,6 +432,7 @@ func Now() State {
 	speaker.Lock()
 	defer speaker.Unlock()
 	rate := format.SampleRate
+	st.Song, st.Why = cur.song, cur.why
 	st.Title = filemanager.Title(cur.song.Name)
 	st.Pos = rate.D(seeker.Position())
 	st.Len = rate.D(seeker.Len())

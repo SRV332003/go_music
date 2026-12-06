@@ -9,6 +9,13 @@ import (
 // ---- input handling (UI goroutine) ----
 
 func (u *ui) handle(k key) {
+	if k.esc && len(k.seq) > 2 && k.seq[:2] == "[<" {
+		u.mouseEvent(k.seq)
+		return
+	}
+	if u.browse != nil && u.handleBrowse(k) {
+		return
+	}
 	empty := len(u.buf) == 0
 	edited := false
 	switch {
@@ -85,6 +92,9 @@ func (u *ui) handle(k key) {
 			edited = u.edit(func() { u.deleteAt() })
 		case "[Z": // Shift+Tab
 			u.moveSel(-1)
+		case "\r", "\n": // Alt+Enter (Option+Enter on a Mac set to use Option as Meta): as Ctrl+Q
+			u.enterAlt()
+			return
 		case "b":
 			u.setPos(u.wordStart())
 		case "f":
@@ -142,6 +152,9 @@ func (u *ui) handle(k key) {
 			u.setPos(u.pos - 1)
 		case 0x06:
 			u.setPos(u.pos + 1)
+		case 0x11: // Ctrl+Q: the selected row's other action (queue a song)
+			u.enterAlt()
+			return
 		case 0x10: // Ctrl+P
 			edited = u.historyMove(-1)
 		case 0x0e: // Ctrl+N
@@ -220,7 +233,7 @@ func (u *ui) wordEnd() int {
 }
 
 func (u *ui) visibleRows() []Row {
-	if u.hidden || u.busy != nil {
+	if u.hidden || u.busy != nil || u.browse != nil {
 		return nil
 	}
 	return u.rows
@@ -343,15 +356,49 @@ func (u *ui) enter() {
 	u.histIdx = len(u.history)
 	u.edit(func() { u.buf, u.pos, u.pinned = nil, 0, nil })
 	u.refresh()
-	Println(Accent.Sprint("› ") + Muted.Sprint(echo))
+	u.runLine(run, echo)
+}
+
+// enterAlt runs the selected row's Alt action (Ctrl+Q or Alt+Enter), keeping the
+// input and the list, so several songs can be queued in a row.
+func (u *ui) enterAlt() {
+	rows := u.visibleRows()
+	if len(rows) == 0 || rows[u.sel].Alt == "" {
+		return
+	}
+	r := rows[u.sel]
+	echo := r.AltEcho
+	if echo == "" {
+		echo = r.Alt
+	}
+	u.runLine(r.Alt, echo)
+	u.refresh()
+}
+
+// runLine prints "› echo" (a line the command may take over with TakeEcho)
+// and submits run.
+func (u *ui) runLine(run, echo string) {
+	flushPartial()
+	u.echo = AddLine(Accent.Sprint("› ") + Muted.Sprint(echo))
 	u.cfg.Submit(run)
+	u.echo = nil
 	flushPartial()
 	u.refreshStatus()
 }
 
-// refresh asks the app for the suggestions of the current input and redraws.
+// refresh asks the app for the suggestions of the current input (or the
+// browser's rows) and redraws.
 func (u *ui) refresh() {
 	input := string(u.buf)
+	if b := u.browse; b != nil {
+		rows := b.cfg.Items(input)
+		u.mu.Lock()
+		b.rows, b.sel, b.top = rows, 0, 0
+		u.rows, u.hint, u.sel, u.top = nil, "", 0, 0
+		u.redrawLocked()
+		u.mu.Unlock()
+		return
+	}
 	var rows []Row
 	var hint string
 	if u.pinned != nil && input == u.pinnedInput {

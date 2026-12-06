@@ -44,11 +44,7 @@ func complete(input string) ([]tui.Row, string) {
 func completeSearch(q string) ([]tui.Row, string) {
 	var rows []tui.Row
 	for _, s := range filemanager.Matches(q, maxSongRows) {
-		t := filemanager.Title(s.Name)
-		rows = append(rows, tui.Row{
-			Name: t, Meta: fmt.Sprintf("library  #%d", s.ID+1), Line: t,
-			Run: "/play " + strconv.Itoa(s.ID+1), Echo: "play " + t,
-		})
+		rows = append(rows, songRow(s, "/play "))
 	}
 	query := strings.TrimSpace(q)
 	rows = append(rows, tui.Row{
@@ -56,6 +52,18 @@ func completeSearch(q string) ([]tui.Row, string) {
 		Line: q, Run: "/yt " + query, Echo: "search YouTube: " + query,
 	})
 	return rows, ""
+}
+
+// songRow is a library song as a row: its name, Enter plays
+// it (head + id) and Ctrl+Q (or Alt+Enter) queues it.
+func songRow(s filemanager.Song, head string) tui.Row {
+	t := filemanager.Title(s.Name)
+	id := strconv.Itoa(s.ID + 1)
+	return tui.Row{
+		Name: t, Meta: "#" + id, Line: t,
+		Run: head + id, Echo: "play " + t,
+		Alt: "/queue " + id, AltEcho: "queue " + t,
+	}
 }
 
 func completeCommand(s string) ([]tui.Row, string) {
@@ -132,6 +140,51 @@ func completeCommand(s string) ([]tui.Row, string) {
 			}
 		}
 		return rows, ""
+	case "theme":
+		cur := tui.CurrentTheme().Name
+		var rows []tui.Row
+		for _, t := range tui.Themes {
+			if strings.HasPrefix(t.Name, strings.ToLower(arg)) {
+				r := tui.Row{Name: t.Accent.Paint(t.Name), Desc: t.Desc, Line: head + t.Name}
+				if t.Name == cur {
+					r.Meta = "current"
+				}
+				rows = append(rows, r)
+			}
+		}
+		return rows, ""
+	case "viz", "upnext", "mouse":
+		cur := map[string]bool{"viz": vizOn, "upnext": upNextOn, "mouse": mouseOn}[c.name]
+		var rows []tui.Row
+		for _, v := range []string{"on", "off"} {
+			if strings.HasPrefix(v, strings.ToLower(arg)) {
+				r := tui.Row{Name: v, Desc: c.desc, Line: head + v}
+				if v == onOff(cur) {
+					r.Meta = "current"
+				}
+				rows = append(rows, r)
+			}
+		}
+		return rows, ""
+	case "queue":
+		var rows []tui.Row
+		for _, v := range []struct{ name, desc string }{{"clear", "empty the queue"}, {"remove", "take a song out: /queue remove <n>"}} {
+			if arg != "" && strings.HasPrefix(v.name, strings.ToLower(arg)) {
+				rows = append(rows, tui.Row{Name: v.name, Desc: v.desc, Line: head + v.name})
+			}
+		}
+		if arg == "" {
+			return nil, fmt.Sprintf("a song to add (name or id) · %d queued · alone, list the queue", len(recom.Queue()))
+		}
+		if _, err := strconv.Atoi(arg); err != nil && !strings.HasPrefix(arg, "remove") {
+			for _, song := range filemanager.Matches(arg, maxSongRows) {
+				r := songRow(song, "/queue ")
+				r.Line, r.Echo = head+strconv.Itoa(song.ID+1), "queue "+filemanager.Title(song.Name)
+				r.Alt, r.AltEcho = "", ""
+				rows = append(rows, r)
+			}
+		}
+		return rows, ""
 	case "alias":
 		if arg != "" && strings.HasPrefix("remove", arg) {
 			return []tui.Row{{Name: "remove", Desc: "delete the custom command name", Line: head + "remove"}}, ""
@@ -173,8 +226,9 @@ func completePlay(head, arg string) ([]tui.Row, string) {
 	}
 	var rows []tui.Row
 	for _, s := range filemanager.Matches(arg, maxSongRows) {
-		t := filemanager.Title(s.Name)
-		rows = append(rows, tui.Row{Name: t, Meta: fmt.Sprintf("#%d", s.ID+1), Line: head + strconv.Itoa(s.ID+1), Echo: "play " + t})
+		r := songRow(s, head)
+		r.Line, r.Run = head+strconv.Itoa(s.ID+1), ""
+		rows = append(rows, r)
 	}
 	if len(rows) == 0 {
 		return nil, "no song matches"

@@ -32,7 +32,11 @@ func (u *ui) frame(w, avail int) (lines []string, cursorLine, col int) {
 	}
 	content := AccentB.Sprint("›") + " "
 	if len(u.buf) == 0 {
-		content += Dim.Sprint(Truncate(" "+u.cfg.Prompt, textW))
+		prompt := u.cfg.Prompt
+		if u.browse != nil {
+			prompt = "Type to filter"
+		}
+		content += Dim.Sprint(Truncate(" "+prompt, textW))
 	} else {
 		shown := u.buf[start:end]
 		content += string(shown)
@@ -55,6 +59,9 @@ func (u *ui) frame(w, avail int) (lines []string, cursorLine, col int) {
 	col = 4 + runesWidth(u.buf[start:u.pos])
 
 	statusN := min(1, budget)
+	if len(u.panel) > 0 && u.browse == nil { // the panel says what is playing
+		statusN = 0
+	}
 	budget -= statusN
 	underMin := min(1, budget)
 	budget -= underMin
@@ -65,7 +72,9 @@ func (u *ui) frame(w, avail int) (lines []string, cursorLine, col int) {
 	for _, j := range u.jobs[len(u.jobs)-jobsN:] {
 		lines = append(lines, Truncate(j.label+"  "+j.progress+Dim.Sprint("   ctrl+c cancels"), w))
 	}
+	u.statusAt, u.listAt, u.listN = -1, 0, 0
 	if statusN == 1 {
+		u.statusAt = len(lines)
 		lines = append(lines, Truncate(u.status, w))
 	}
 	cursorLine = len(lines) + boxCursor
@@ -97,36 +106,13 @@ func (u *ui) frame(w, avail int) (lines []string, cursorLine, col int) {
 		u.top = max(0, min(u.top, len(rows)-k))
 		top := u.top
 		shown := rows[top : top+k]
-		nameW := 10
-		for _, r := range shown {
-			nameW = max(nameW, Width(r.Name)+3)
-		}
-		if w >= 80 {
-			nameW = min(nameW, w/3)
-		} else { // narrow: names matter more than descriptions
-			nameW = min(nameW, w*3/5)
-		}
-		for i, r := range shown {
-			sel := top+i == u.sel
-			// Names are cut one column short, so a space always follows.
-			nm := Truncate(r.Name, nameW-1)
-			marker, name, desc := "  ", nm, Muted.Sprint(r.Desc)
-			switch {
-			case sel && r.Red:
-				marker, name, desc = AccentB.Sprint("❯ "), RedB.Sprint(nm), r.Desc
-			case sel:
-				marker, name, desc = AccentB.Sprint("❯ "), AccentB.Sprint(nm), r.Desc
-			case r.Red:
-				name = Red.Sprint(nm)
-			}
-			meta := Dim.Sprint(r.Meta)
-			descW := w - 2 - nameW - Width(r.Meta) - 1
-			line := marker + Pad(name, nameW) + Pad(desc, max(0, descW)) + " " + meta
-			lines = append(lines, Truncate(line, w))
-		}
+		u.listAt, u.listN, u.listTop = len(lines), len(shown), top
+		lines = append(lines, drawRows(shown, u.sel-top, w)...)
 		if hiddenN := len(rows) - len(shown); hiddenN > 0 && len(shown) < underN {
 			lines = append(lines, Dim.Sprintf("  … %d more  ↑/↓", hiddenN))
 		}
+	case u.browse != nil:
+		lines = append(lines, Truncate(u.browse.cfg.Keys, w))
 	case len(u.buf) > 0 && u.hint != "":
 		lines = append(lines, Truncate(Dim.Sprint(u.hint), w))
 	case len(u.buf) == 0:
@@ -135,4 +121,39 @@ func (u *ui) frame(w, avail int) (lines []string, cursorLine, col int) {
 		lines = append(lines, "")
 	}
 	return lines, cursorLine, col
+}
+
+// drawRows draws suggestion rows in w columns: a marker, the name, the
+// description and, at the right, the meta. sel is the index (in rows) of
+// the selected one, -1 for none.
+func drawRows(rows []Row, sel, w int) []string {
+	nameW := 10
+	for _, r := range rows {
+		nameW = max(nameW, Width(r.Name)+3)
+	}
+	if w >= 80 {
+		nameW = min(nameW, w*2/5)
+	} else { // narrow: names matter more than descriptions
+		nameW = min(nameW, w*3/5)
+	}
+	lines := make([]string, 0, len(rows))
+	for i, r := range rows {
+		isSel := i == sel
+		// Names are cut one column short, so a space always follows.
+		nm := Truncate(r.Name, nameW-1)
+		marker, name, desc := "  ", nm, Muted.Sprint(r.Desc)
+		switch {
+		case isSel && r.Red:
+			marker, name, desc = AccentB.Sprint("❯ "), RedB.Sprint(nm), r.Desc
+		case isSel:
+			marker, name, desc = AccentB.Sprint("❯ "), AccentB.Sprint(nm), r.Desc
+		case r.Red:
+			name = Red.Sprint(nm)
+		}
+		meta := Dim.Sprint(r.Meta)
+		descW := w - 2 - nameW - Width(r.Meta) - 1
+		line := marker + Pad(name, nameW) + Pad(desc, max(0, descW)) + " " + meta
+		lines = append(lines, Truncate(line, w))
+	}
+	return lines
 }

@@ -21,8 +21,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/SRV332003/go_music/filemanager"
+	"github.com/SRV332003/go_music/tui"
 )
 
 const ytdlp = "yt-dlp"
@@ -126,6 +128,10 @@ func Getfile(ctx context.Context, url string, progress func(done float64, speed 
 		"--paths", "temp:" + tmp,
 		"--output", "%(title)s.%(ext)s",
 		"--print-to-file", "after_move:filepath", pathFile.Name(),
+		// The video's thumbnail goes into the mp3 as its cover (as JPEG,
+		// which the player can draw), with the title and artist tags.
+		"--embed-thumbnail", "--convert-thumbnails", "jpg",
+		"--embed-metadata",
 	}
 	args = append(args, ffmpegArgs...)
 	args = append(args, "--", url)
@@ -143,7 +149,17 @@ func Getfile(ctx context.Context, url string, progress func(done float64, speed 
 		return "", fmt.Errorf("yt-dlp failed: %w", err)
 	}
 	sc := bufio.NewScanner(out)
-	lastLogged := -10.0
+	// The progress is one log line, changed in place.
+	var progLog *tui.Line
+	logProgress := func(text string) {
+		text = time.Now().Format("15:04:05") + " yt-dlp: " + text
+		if progLog == nil {
+			progLog = tui.AddLogLine(text)
+		} else {
+			progLog.Set(text)
+		}
+	}
+	converting := false
 	for sc.Scan() {
 		line := ansiEsc.ReplaceAllString(sc.Text(), "")
 		f := strings.Fields(line)
@@ -152,7 +168,10 @@ func Getfile(ctx context.Context, url string, progress func(done float64, speed 
 			continue
 		}
 		if f[1] == "convert" {
-			log.Printf("yt-dlp: converting to mp3")
+			if !converting { // once, though each postprocessor reports
+				converting = true
+				log.Printf("yt-dlp: converting to mp3")
+			}
 			if progress != nil {
 				progress(-1, "")
 			}
@@ -162,14 +181,11 @@ func Getfile(ctx context.Context, url string, progress func(done float64, speed 
 		if err != nil || progress == nil {
 			continue
 		}
-		if pct-lastLogged >= 10 || pct >= 100 && lastLogged < 100 {
-			log.Printf("yt-dlp: %s", strings.Join(f[1:], " "))
-			lastLogged = pct
-		}
 		speed := ""
 		if len(f) > 2 && f[2] != "Unknown" {
 			speed = f[2]
 		}
+		logProgress(fmt.Sprintf("downloading %3.0f%% %s", pct, speed))
 		progress(pct/100, speed)
 	}
 	if err := cmd.Wait(); err != nil {
@@ -195,6 +211,8 @@ func Getfile(ctx context.Context, url string, progress func(done float64, speed 
 // Result is one YouTube search result.
 type Result struct {
 	URL, Title, Channel, Duration string
+	Seconds                       int   // the length; 0 when unknown
+	Views                         int64 // -1 when unknown
 }
 
 // FetchSearch returns up to n YouTube results for searchStr.
@@ -208,7 +226,7 @@ func FetchSearch(ctx context.Context, searchStr string, n int) ([]Result, error)
 	cmd := exec.CommandContext(ctx, ytdlpPath,
 		"--flat-playlist",
 		"--no-warnings",
-		"--print", "%(url)s\t%(title)s\t%(channel)s\t%(duration_string)s",
+		"--print", "%(url)s\t%(title)s\t%(channel)s\t%(duration_string)s\t%(duration)s\t%(view_count)s",
 		fmt.Sprintf("ytsearch%d:%s", n, searchStr),
 	)
 	logW, logDone := logLines("yt-dlp")
@@ -225,12 +243,22 @@ func FetchSearch(ctx context.Context, searchStr string, n int) ([]Result, error)
 
 	var results []Result
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		parts := strings.SplitN(line, "\t", 4)
+		parts := strings.SplitN(line, "\t", 6)
 		if len(parts) < 3 || parts[0] == "" {
 			continue
 		}
-		r := Result{URL: parts[0], Title: strings.TrimSpace(parts[1]), Channel: strings.TrimSpace(parts[2])}
-		if len(parts) == 4 && parts[3] != "NA" {
+		r := Result{URL: parts[0], Title: strings.TrimSpace(parts[1]), Channel: strings.TrimSpace(parts[2]), Views: -1}
+		if len(parts) >= 5 {
+			if f, err := strconv.ParseFloat(strings.TrimSpace(parts[4]), 64); err == nil {
+				r.Seconds = int(f)
+			}
+		}
+		if len(parts) >= 6 {
+			if v, err := strconv.ParseInt(strings.TrimSpace(parts[5]), 10, 64); err == nil {
+				r.Views = v
+			}
+		}
+		if len(parts) >= 4 && parts[3] != "NA" {
 			r.Duration = strings.TrimSpace(parts[3])
 			if secs, err := strconv.Atoi(r.Duration); err == nil { // under a minute: "6"
 				r.Duration = fmt.Sprintf("0:%02d", secs)

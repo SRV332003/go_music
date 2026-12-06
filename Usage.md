@@ -8,8 +8,11 @@ Run `go_music --version` (or `-v`) to see which version is installed.
 ## The Screen
 The player takes over the terminal window (like `htop` or `vim`) and gives it back when you quit. It shows two boxes:
 
-- **The player** (left): what has happened (songs played, results, messages), and at its bottom a status line (what is playing, a progress bar, the time, volume, loop and the [next song mode](#next-song-mode)), the input box, which always has focus, and under it suggestions for what you typed, or a line of key hints when it is empty. `PgUp`/`PgDn` scroll back through what has happened.
-- **Logs** (right): raw system logs: the library loading and scans, the commands yt-dlp runs and its output, and what the next-song model decides. `Alt+PgUp`/`Alt+PgDn` scroll them. `/logs off` hides this box, `/logs on` shows it again; the choice is saved in `~/.go_music/logs`.
+- **The player** (left). At the top, the **now-playing card**: the song's name and why it is playing, a live spectrum of the music, a progress bar, and the volume, loop and [next song mode](#next-song-mode). The card takes its color from the song's cover (downloads get the video's thumbnail), or from its name, and so does the rest of the player's accents (the name at the top of the history, the markers, the input box) while the song plays. Under it, **Up next**: the songs that play next (queued songs first, marked `≡`), and why each was chosen (`◆ habit`, `◇ phase`, `○ random`). That is really what plays next, unless you pick another song. Below that, a history of what happened, one line per action, with the time on the right: a search becomes its result count, a download shows its progress and then becomes the song playing. At the bottom: the input box, which always has focus, and under it suggestions for what you typed, or a line of key hints when it is empty. `PgUp`/`PgDn` scroll back through the history. On a short terminal the card shrinks (no spectrum, then no up next), and gives way to a single status line.
+- **Logs** (right): raw system logs: the library loading and scans, the commands yt-dlp runs and its output, and what the next-song model decides. Each source has its own color, problems are red, and the home folder is written `~`. When a problem is logged while the box is hidden (`/logs off`), a red **● logs** shows on the player's border. `/logs on` shows the box, `/logs off` hides it; the choice is saved in `~/.go_music/logs`. `Alt+PgUp`/`Alt+PgDn` scroll the logs.
+
+### Mouse
+Click the progress bar to seek, a suggestion or library row to run it, or an up-next song to play it now. The wheel scrolls the history (or the logs, over them). While the mouse is on, most terminals select text with `Shift` (`Option` in macOS Terminal and iTerm2) held down. `/mouse off` turns it off.
 
 ### Width
 The boxes take 80% of the terminal's width (and its full height) by default. Change it with **`/width <percent>`** (20 to 100, for example `/width 60`): while you type, the screen already shows the new width, and `Enter` keeps it. **`Shift+Left`/`Shift+Right`** make the player narrower or wider in steps of 5%, right away. The width is saved in `~/.go_music/width` and used the next time the player starts; `/width default` goes back to 80%. The boxes are never narrower than 40 columns (or the terminal, when it is smaller), so on a narrow terminal the smallest width that changes anything is higher: `Shift+Left` stops there (the border shows `(min)`), and `/width` says so when you ask for less (the setting is kept for wider terminals). The logs box shows beside the player only when together they have at least 90 columns.
@@ -17,7 +20,7 @@ The boxes take 80% of the terminal's width (and its full height) by default. Cha
 On a short terminal the input box always stays whole: the list of suggestions shows fewer rows first, then the download lines, then the status line. A terminal smaller than 20 × 5 shows only a note asking for a bigger one.
 
 ## What You Type
-- **A song name**: the list shows matching songs of your library. Press `Enter` to play the highlighted one. The last row, **Search YouTube for "…"**, searches YouTube; its results then replace the list, and `Enter` downloads and plays one.
+- **A song name**: the list shows matching songs of your library. Press `Enter` to play the highlighted one. The last row, **Search YouTube for "…"**, searches YouTube; its results (with channel, views and length; videos over 15 minutes, likely mixes or loops, are marked `long`) then replace the list, and `Enter` downloads and plays one.
 - **`/`**: the commands. Keep typing to narrow the list (`/n` → `/next`); arguments are suggested too (`/mode ` lists `mix`, `gsp`, `random`; `/import ` lists folders; `/play sha` lists songs).
 - **A YouTube link**: downloads it and plays it.
 
@@ -25,11 +28,12 @@ Downloads and YouTube searches run in the background: you can keep typing and pl
 
 ## Keys
 - **`Enter`**: run the highlighted row, or what you typed when there is no list.
+- **`Ctrl+Q`**: queue the highlighted song: it plays after the current one, before the next-song picks. The list stays open, so you can queue several. `Alt+Enter` does the same (on a Mac, `Option+Enter` only when the terminal uses Option as Meta: "Use Option as Meta key" in Terminal, Option set to "Esc+" in iTerm2).
 - **`Tab`** or **`Right Arrow`** (at the end of the input): complete with the highlighted row without running it. The completion shows dimmed after the cursor.
 - **`Up`/`Down`**: move in the list.
 - **`Esc`**: close the list (YouTube results go back to the library results), then clear the input.
 - **`Ctrl+C`**: clear the input. On an empty input, cancel a running download or YouTube search; if there is none, quit.
-- **`PgUp`/`PgDn`**: scroll the player's output; with `Alt`, the logs.
+- **`PgUp`/`PgDn`**: scroll the player's output; with `Alt`, the logs. On a Mac laptop (no such keys), scroll with the trackpad over the history or the logs.
 - **`Shift+Left`/`Shift+Right`**: make the player narrower / wider (see [Width](#width)).
 - **`Ctrl+P`/`Ctrl+N`**: lines you entered before. `Ctrl+W` deletes a word, `Ctrl+U` the input before the cursor, `Ctrl+L` paints the screen again.
 
@@ -53,7 +57,9 @@ The keyboard's play/pause and next keys, headphone buttons and the system's medi
 - **`/loop`**: repeat the current song. Loop is off by default.
 - **`/mode [random|gsp|mix]`**: how the next song is chosen (see below).
 - **`/skip <seconds>`**: seek by that many seconds; negative goes back.
-- **`/ls`**: list your songs with their ids.
+- **`/ls`**: browse the library, most recently played first, with when you last played each song and its id. Type to filter, `Up`/`Down` and `PgUp`/`PgDn` to move, `Enter` plays, `Ctrl+Q` queues, `Esc` closes.
+- **`/queue [id|name]`**: add a song to the queue; alone, list the queue. `/queue remove <n>` takes one out, `/queue clear` empties it.
+- **`/stats`**: your listening this week (or of all time when the week is empty): time listened, plays, how often you skip, your streak, top songs, the hours you listen at, and the phase you are in.
 - **`/import [folder]`**: add a folder's songs to the library; alone, rescan every imported folder (see [Your Library](#your-library)).
 - **`/forget <folder>`**: remove an imported folder's songs from the library. The files stay on disk.
 - **`/folders`**: list the imported folders and how many songs each has.
@@ -61,6 +67,9 @@ The keyboard's play/pause and next keys, headphone buttons and the system's medi
 - **`/alias [name|remove]`**: the custom command name (see below).
 - **`/width [percent|default]`**: how much of the terminal's width the player takes (see [Width](#width)). `/width` alone shows it.
 - **`/logs [on|off]`**: show or hide the logs box.
+- **`/theme [name]`**: the colors: `cyan` (the default, in your terminal's own colors), `warm`, `mono` (greys, no song colors) or `contrast` (easier to read). Alone, it lists them.
+- **`/viz`, `/upnext [on|off]`**: show or hide the spectrum and the up-next list.
+- **`/mouse [on|off]`**: mouse support (see [Mouse](#mouse)).
 - **`/clear`**: clear the player's output.
 - **`/help`**: show the keys and commands.
 - **`/quit`**: exit the player.
@@ -97,7 +106,7 @@ The player keeps a library of your songs (their names, paths and when each last 
 At start, songs whose files were deleted are dropped. If an imported folder can't be reached (an unplugged drive), its songs are hidden but kept in the library, and come back the next time the player starts with the folder there (or after `/import`).
 
 ### Where Settings Are Kept
-Everything the player saves is in `~/.go_music`: the library, the listening history, the next song mode, the width and logs settings, and the custom command name. Older versions used `~/.config/dhvani`; the first start of this version moves that folder to `~/.go_music`, and the music folder chosen there with the old `/cd` command is imported.
+Everything the player saves is in `~/.go_music`: the library, the listening history, the next song mode, the width, logs, theme, mouse and card settings (`theme`, `mouse`, `viz`, `upnext`), and the custom command name. Older versions used `~/.config/dhvani`; the first start of this version moves that folder to `~/.go_music`, and the music folder chosen there with the old `/cd` command is imported.
 
 # 
 That's all for now. 

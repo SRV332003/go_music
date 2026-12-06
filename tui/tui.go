@@ -50,6 +50,24 @@ type Row struct {
 	Echo             string // shown as "› Echo" in the output when run; "" means Run
 	NeedsMore        bool   // Enter completes to Line instead of running
 	Red              bool   // draw Name in red (the YouTube row)
+	Alt              string // what Ctrl+Q (or Alt+Enter) runs (e.g. queue the song); "" for nothing
+	AltEcho          string // shown as "› AltEcho" when Alt runs; "" means Alt
+}
+
+// Area is a part of the main box a mouse click can land on.
+type Area int
+
+const (
+	AreaPanel  Area = iota + 1 // the panel at the top (Config.Panel)
+	AreaStatus                 // the status line
+)
+
+// Click is a mouse click the app may act on: Row and Col are 0-based within
+// the area, W is the area's width.
+type Click struct {
+	Area     Area
+	Row, Col int
+	W        int
 }
 
 // Config connects the UI to the app.
@@ -67,6 +85,14 @@ type Config struct {
 	Banner   []string               // lines printed when the UI starts
 	Width    int                    // percent of the terminal's width the boxes take; 0 means DefaultWidth
 	Logs     bool                   // start with the logs box shown
+	Mouse    bool                   // start with mouse support on (SetMouse)
+	// Panel returns the lines shown at the top of the main box (at most h
+	// of them, each at most w columns), or nil for none. When it shows, the
+	// status line does not (the panel says what is playing). It is called
+	// on every tick (about 12 times a second) outside the UI's lock, so it
+	// may lock the app's own state.
+	Panel func(w, h int) []string
+	Click func(c Click) // a click on the panel or the status line
 }
 
 // Sizes of the boxes. Together they take the width percent of the
@@ -88,7 +114,14 @@ const (
 	maxHistory = 200
 	maxOut     = 5000 // lines of output kept
 	maxLogs    = 3000 // lines of logs kept
+	minHist    = 4    // output rows kept under the panel
+	tickEvery  = 80 * time.Millisecond
 )
+
+// Sep splits a line of output or logs in two: the part after it is drawn
+// at the right edge of the box (a time, say), the part before it cut short
+// to leave room. Such a line never wraps.
+const Sep = "\x1f"
 
 var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
@@ -99,8 +132,17 @@ type ui struct {
 	plain  bool // no terminal: plain lines
 	raw    *term.State
 
-	out, logs           []string  // output and log lines
-	partial, logPartial string    // text not yet ended by a newline
+	out, logs           []string // output and log lines
+	outBase, logBase    int      // the absolute index of out[0] and logs[0] (for Line)
+	partial, logPartial string   // text not yet ended by a newline
+	echo                *Line    // the "› …" line of the line being submitted (TakeEcho)
+	logAlert            bool     // a problem was logged while the logs box was hidden
+	flash               string   // a short note on the main box's bottom border
+	flashUntil          time.Time
+	panel               []string // the panel's lines, from Config.Panel at the last tick
+	mouse               bool
+	hit                 hitMap // where things were drawn, for mouse clicks
+	browse              *browser
 	scroll, logScroll   int       // rows scrolled up from the newest
 	widthPct            int       // the width set with SetWidth
 	previewPct          int       // a width shown instead until cleared (PreviewWidth); 0 means none
@@ -118,6 +160,10 @@ type ui struct {
 	hint        string
 	sel, top    int
 	rowLimit    int   // list rows that fit when last drawn (at most maxRows)
+	statusAt    int   // the status line's index in the last frame, -1 if none
+	listAt      int   // the first suggestion row's index in the last frame
+	listN       int   // suggestion rows in the last frame
+	listTop     int   // the index (in rows) of the first one shown
 	hidden      bool  // Esc closed the list until the next edit
 	pinned      []Row // rows set by Pin, kept while the input is pinnedInput
 	pinnedInput string
@@ -165,6 +211,10 @@ func Run(cfg Config) {
 	u.mu.Lock()
 	u.raw, u.active, u.widthPct, u.showLogs = raw, true, clampWidth(cfg.Width), cfg.Logs
 	os.Stdout.WriteString("\x1b[?1049h\x1b[H\x1b[2J") // the alternate screen
+	u.mouse = cfg.Mouse
+	if u.mouse {
+		os.Stdout.WriteString(mouseOn)
+	}
 	u.mu.Unlock()
 	for _, l := range cfg.Banner {
 		Println(l)
@@ -172,7 +222,7 @@ func Run(cfg Config) {
 
 	keys := make(chan key, 256)
 	go readKeys(keys)
-	tick := time.NewTicker(200 * time.Millisecond)
+	tick := time.NewTicker(tickEvery)
 	defer tick.Stop()
 
 	u.refresh()
@@ -268,29 +318,42 @@ func appendLines(lines *[]string, partial, s string, keep int) (string, []string
 }
 
 func write(s string) {
+	s = Clean(s)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if !u.active {
-		os.Stdout.WriteString(s)
+		os.Stdout.WriteString(strings.ReplaceAll(s, Sep, "  "))
 		return
 	}
 	var added []string
+	n := len(u.out)
 	u.partial, added = appendLines(&u.out, u.partial, s, maxOut)
-	if u.scroll > 0 { // keep the scrolled view where it is
+	u.outBase += n + len(added) - len(u.out) // lines dropped from the front
+	if u.scroll > 0 {                        // keep the scrolled view where it is
 		u.scroll += wrappedRows(added, u.mainContentWidth())
 	}
 	u.redrawLocked()
 }
 
 func writeLog(s string) {
+	s = tidyLog(s)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	var added []string
+	n := len(u.logs)
 	u.logPartial, added = appendLines(&u.logs, u.logPartial, s, maxLogs)
+	u.logBase += n + len(added) - len(u.logs)
+	start := len(u.logs) - len(added)
+	for i, l := range added {
+		if !u.showLogs && isProblem(l) {
+			u.logAlert = true
+		}
+		u.logs[start+i] = colorLog(l)
+	}
 	if u.logScroll > 0 {
 		u.logScroll += wrappedRows(added, u.logsContentWidth())
 	}
-	if u.active && u.showLogs {
+	if u.active && (u.showLogs || u.logAlert) {
 		u.redrawLocked()
 	}
 }
@@ -298,9 +361,101 @@ func writeLog(s string) {
 func wrappedRows(lines []string, w int) int {
 	n := 0
 	for _, l := range lines {
+		if strings.Contains(l, Sep) {
+			n++
+			continue
+		}
 		n += len(Wrap(expandTabs(l), max(1, w)))
 	}
 	return n
+}
+
+// Line is a line of the output (AddLine) or of the logs (AddLogLine) that
+// can be changed after it was added, e.g. to show progress in place.
+type Line struct {
+	abs  int // index in the output or logs since the start
+	logs bool
+}
+
+// AddLine adds text (one line, no newline) to the output and returns it, so
+// it can be changed later.
+func AddLine(text string) *Line {
+	flushPartial()
+	u.mu.Lock()
+	abs := u.outBase + len(u.out)
+	u.mu.Unlock()
+	write(strings.ReplaceAll(text, "\n", " ") + "\n")
+	return &Line{abs: abs}
+}
+
+// AddLogLine adds text (one line) to the logs and returns it.
+func AddLogLine(text string) *Line {
+	u.mu.Lock()
+	abs := u.logBase + len(u.logs)
+	if u.logPartial != "" {
+		abs++
+	}
+	u.mu.Unlock()
+	writeLog(strings.ReplaceAll(text, "\n", " ") + "\n")
+	return &Line{abs: abs, logs: true}
+}
+
+// Set replaces the line's text. A line dropped from the output (cleared or
+// scrolled out of what is kept) is not shown again.
+func (l *Line) Set(text string) {
+	if l == nil {
+		return
+	}
+	text = strings.ReplaceAll(text, "\n", " ")
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if l.logs {
+		text = tidyLog(text)
+		if i := l.abs - u.logBase; i >= 0 && i < len(u.logs) {
+			u.logs[i] = colorLog(text)
+			if u.active && u.showLogs {
+				u.redrawLocked()
+			}
+		}
+		return
+	}
+	text = Clean(text)
+	if !u.active {
+		if u.plain {
+			fmt.Println(strings.ReplaceAll(text, Sep, "  "))
+		}
+		return
+	}
+	if i := l.abs - u.outBase; i >= 0 && i < len(u.out) {
+		u.out[i] = text
+		u.redrawLocked()
+	}
+}
+
+// TakeEcho returns the "› …" line printed for the line being submitted, so
+// the command can turn it into its result (one line instead of two), or nil
+// when there is none or it was taken already. Call it on the UI goroutine.
+func TakeEcho() *Line {
+	l := u.echo
+	u.echo = nil
+	return l
+}
+
+// WithEcho runs fn (on the UI goroutine) with l as the line TakeEcho
+// returns, e.g. to let a finished download's line show the song it plays.
+func WithEcho(l *Line, fn func()) {
+	old := u.echo
+	u.echo = l
+	fn()
+	u.echo = old
+}
+
+// Flash shows note on the main box's bottom border for a few seconds.
+func Flash(note string) {
+	u.mu.Lock()
+	u.flash, u.flashUntil = Clean(note), time.Now().Add(2500*time.Millisecond)
+	u.redrawLocked()
+	u.mu.Unlock()
 }
 
 // flushPartial ends a line left open by Print.
@@ -317,6 +472,7 @@ func flushPartial() {
 func Clear() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	u.outBase += len(u.out)
 	u.out, u.partial, u.scroll = nil, "", 0
 	u.redrawLocked()
 }
@@ -328,6 +484,9 @@ func Stop() {
 	defer u.mu.Unlock()
 	if !u.active {
 		return
+	}
+	if u.mouse {
+		os.Stdout.WriteString(mouseOff)
 	}
 	os.Stdout.WriteString("\x1b[?2026l\x1b[?25h\x1b[?1049l")
 	term.Restore(int(os.Stdin.Fd()), u.raw)
@@ -462,6 +621,9 @@ func clampWidth(p int) int {
 func SetLogs(on bool) {
 	u.mu.Lock()
 	u.showLogs = on
+	if on {
+		u.logAlert = false
+	}
 	u.logScroll = 0
 	u.redrawLocked()
 	u.mu.Unlock()
@@ -486,24 +648,64 @@ func ContentWidth() int {
 	return u.mainContentWidth()
 }
 
-// refreshStatus redraws when the status line changed, a spinner or job is
-// showing, or the terminal was resized.
+// refreshStatus asks the app for the status line and the panel, and
+// redraws when they changed, a spinner or job is showing, or the terminal
+// was resized. The app is called without the lock held.
 func (u *ui) refreshStatus() {
 	u.mu.Lock()
 	cw := u.mainContentWidth()
+	ph := u.panelRoom()
 	u.mu.Unlock()
-	st := u.cfg.Status(cw)
+	st := Clean(u.cfg.Status(cw))
+	var panel []string
+	if u.cfg.Panel != nil && ph > 0 {
+		panel = u.cfg.Panel(cw, ph)
+		if len(panel) > ph {
+			panel = panel[:ph]
+		}
+		for i := range panel {
+			panel[i] = Clean(panel[i])
+		}
+	}
 	u.mu.Lock()
 	sz := termSize()
-	noteDone := !u.widthNoteUntil.IsZero() && time.Now().After(u.widthNoteUntil)
-	if st != u.status || u.busy != nil || len(u.jobs) > 0 || sz.w != u.lastW || sz.h != u.lastH || noteDone {
-		u.status = st
+	now := time.Now()
+	noteDone := !u.widthNoteUntil.IsZero() && now.After(u.widthNoteUntil)
+	flashDone := u.flash != "" && now.After(u.flashUntil)
+	panelChanged := strings.Join(panel, "\n") != strings.Join(u.panel, "\n")
+	if st != u.status || panelChanged || u.busy != nil || len(u.jobs) > 0 || sz.w != u.lastW || sz.h != u.lastH || noteDone || flashDone {
+		u.status, u.panel = st, panel
 		if noteDone {
 			u.widthNoteUntil = time.Time{}
+		}
+		if flashDone {
+			u.flash = ""
 		}
 		u.redrawLocked()
 	}
 	u.mu.Unlock()
+}
+
+// panelRoom is how many rows the panel may take: what the main box has
+// left once the input block (without its status line, which the panel
+// replaces), a blank row and minHist rows of output are placed. 0 means
+// there is no room for one. Call with u.mu held.
+func (u *ui) panelRoom() int {
+	if !u.active || u.cfg.Panel == nil {
+		return 0
+	}
+	g := u.geometry()
+	inner := g.h - 2
+	lines, _, _ := u.frame(g.mainW-4, inner)
+	used := len(lines)
+	if u.statusAt >= 0 {
+		used--
+	}
+	room := inner - used - 1 - minHist - 1 // the panel is followed by a blank row
+	if room < 3 {
+		return 0
+	}
+	return room
 }
 
 func (u *ui) redraw() {
@@ -515,12 +717,19 @@ func (u *ui) redraw() {
 // scrollBy scrolls the output (logs=false) or the logs by pages.
 func (u *ui) scrollBy(pages int, logs bool) {
 	u.mu.Lock()
-	defer u.mu.Unlock()
 	page := max(1, u.histRows-2)
+	u.mu.Unlock()
+	u.scrollRows(pages*page, logs)
+}
+
+// scrollRows scrolls the output or the logs by n rows (up when positive).
+func (u *ui) scrollRows(n int, logs bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	if logs {
-		u.logScroll = max(0, u.logScroll+pages*page)
+		u.logScroll = max(0, u.logScroll+n)
 	} else {
-		u.scroll = max(0, u.scroll+pages*page)
+		u.scroll = max(0, u.scroll+n)
 	}
 	u.redrawLocked() // the renderer clamps the scroll to the content
 }

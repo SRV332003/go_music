@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"regexp"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -114,8 +115,20 @@ func shortVersion() string {
 	if v == "" || v == "(devel)" {
 		return "dev"
 	}
+	return bannerVersion(v)
+}
+
+// describe is `git describe` output past a tag: "-3-gf82559b" (commits
+// since the tag and the commit), maybe with "-dirty".
+var describe = regexp.MustCompile(`-\d+-g[0-9a-f]{7,}(-dirty)?$`)
+
+// bannerVersion keeps the release a version names: v1.4.0 from
+// "v1.4.0-1-gf82559b-dirty" (git describe) or "v1.4.0+dirty", and
+// v1.4.1-dev from a pseudo-version. --version still prints it whole.
+func bannerVersion(v string) string {
+	v = strings.TrimSuffix(strings.TrimSuffix(v, "+dirty"), "-dirty")
 	if i := strings.Index(v, "-0."); i > 0 { // a pseudo-version: keep the base
-		v = v[:i] + "-dev"
+		return v[:i] + "-dev"
 	}
-	return v
+	return describe.ReplaceAllString(v, "")
 }
