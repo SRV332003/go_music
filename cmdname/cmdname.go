@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"github.com/SRV332003/go_music/appdir"
 	"github.com/SRV332003/go_music/tui"
 	"io/fs"
 	"os"
@@ -57,8 +58,7 @@ type alias struct {
 }
 
 func configFile() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "dhvani", "command")
+	return appdir.Path("command")
 }
 
 // load returns the saved alias. ok is false when the user was never asked.

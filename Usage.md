@@ -9,16 +9,16 @@ Run `go_music --version` (or `-v`) to see which version is installed.
 The player takes over the terminal window (like `htop` or `vim`) and gives it back when you quit. It shows two boxes:
 
 - **The player** (left): what has happened (songs played, results, messages), and at its bottom a status line (what is playing, a progress bar, the time, volume, loop and the [next song mode](#next-song-mode)), the input box, which always has focus, and under it suggestions for what you typed, or a line of key hints when it is empty. `PgUp`/`PgDn` scroll back through what has happened.
-- **Logs** (right): raw system logs: the config file, the library scan, the commands yt-dlp runs and its output, and what the next-song model decides. `Alt+PgUp`/`Alt+PgDn` scroll them. `/logs off` hides this box, `/logs on` shows it again; the choice is saved in `~/.config/dhvani/logs`.
+- **Logs** (right): raw system logs: the library loading and scans, the commands yt-dlp runs and its output, and what the next-song model decides. `Alt+PgUp`/`Alt+PgDn` scroll them. `/logs off` hides this box, `/logs on` shows it again; the choice is saved in `~/.go_music/logs`.
 
 ### Width
-The boxes take 80% of the terminal's width (and its full height) by default. Change it with **`/width <percent>`** (20 to 100, for example `/width 60`): while you type, the screen already shows the new width, and `Enter` keeps it. **`Shift+Left`/`Shift+Right`** make the player narrower or wider in steps of 5%, right away. The width is saved in `~/.config/dhvani/width` and used the next time the player starts; `/width default` goes back to 80%. The boxes are never narrower than 40 columns (or the terminal, when it is smaller), so on a narrow terminal the smallest width that changes anything is higher: `Shift+Left` stops there (the border shows `(min)`), and `/width` says so when you ask for less (the setting is kept for wider terminals). The logs box shows beside the player only when together they have at least 90 columns.
+The boxes take 80% of the terminal's width (and its full height) by default. Change it with **`/width <percent>`** (20 to 100, for example `/width 60`): while you type, the screen already shows the new width, and `Enter` keeps it. **`Shift+Left`/`Shift+Right`** make the player narrower or wider in steps of 5%, right away. The width is saved in `~/.go_music/width` and used the next time the player starts; `/width default` goes back to 80%. The boxes are never narrower than 40 columns (or the terminal, when it is smaller), so on a narrow terminal the smallest width that changes anything is higher: `Shift+Left` stops there (the border shows `(min)`), and `/width` says so when you ask for less (the setting is kept for wider terminals). The logs box shows beside the player only when together they have at least 90 columns.
 
 On a short terminal the input box always stays whole: the list of suggestions shows fewer rows first, then the download lines, then the status line. A terminal smaller than 20 × 5 shows only a note asking for a bigger one.
 
 ## What You Type
 - **A song name**: the list shows matching songs of your library. Press `Enter` to play the highlighted one. The last row, **Search YouTube for "…"**, searches YouTube; its results then replace the list, and `Enter` downloads and plays one.
-- **`/`**: the commands. Keep typing to narrow the list (`/n` → `/next`); arguments are suggested too (`/mode ` lists `mix`, `gsp`, `random`; `/cd ` lists folders; `/play sha` lists songs).
+- **`/`**: the commands. Keep typing to narrow the list (`/n` → `/next`); arguments are suggested too (`/mode ` lists `mix`, `gsp`, `random`; `/import ` lists folders; `/play sha` lists songs).
 - **A YouTube link**: downloads it and plays it.
 
 Downloads and YouTube searches run in the background: you can keep typing and playing while they run, and their progress shows above the status line (yt-dlp's own output goes to the logs box).
@@ -47,7 +47,9 @@ Downloads and YouTube searches run in the background: you can keep typing and pl
 - **`/mode [random|gsp|mix]`**: how the next song is chosen (see below).
 - **`/skip <seconds>`**: seek by that many seconds; negative goes back.
 - **`/ls`**: list your songs with their ids.
-- **`/cd <folder>`**: change the music folder (see [Folder Navigation](#folder-navigation)).
+- **`/import [folder]`**: add a folder's songs to the library; alone, rescan every imported folder (see [Your Library](#your-library)).
+- **`/forget <folder>`**: remove an imported folder's songs from the library. The files stay on disk.
+- **`/folders`**: list the imported folders and how many songs each has.
 - **`/download <link>`**: download a YouTube link and play it (pasting the link does the same).
 - **`/alias [name|remove]`**: the custom command name (see below).
 - **`/width [percent|default]`**: how much of the terminal's width the player takes (see [Width](#width)). `/width` alone shows it.
@@ -73,15 +75,22 @@ When a song ends (or you run `/next`), the player picks the next one. How it pic
 - **`/mode random`**: any song of your library.
 - **`/mode`**: show the current mode and what has been learned: your listening phases, their dates and how many habits each has.
 
-The player learns from what you play. Every song played is recorded in `~/.config/dhvani/history.jsonl`: when it started and changed, how it started (your pick, or the player's and whether that was random or from your habits), its length, the position where it changed, how many seconds you actually heard (pauses and skipped-over parts don't count), and what ended it (finished, `/next`, you picked another song, or quit). Leaving a song within 30 seconds counts as skipping it.
+The player learns from what you play. Every song played is recorded in `~/.go_music/history.jsonl`: when it started and changed, how it started (your pick, or the player's and whether that was random or from your habits), its length, the position where it changed, how many seconds you actually heard (pauses and skipped-over parts don't count), and what ended it (finished, `/next`, you picked another song, or quit). Leaving a song within 30 seconds counts as skipping it.
 
 From this history it finds **phases**: periods of your life with their own songs. In each phase it mines the orders you play songs in (the GSP sequential pattern algorithm). Nothing is forgotten: if you play a song from an old phase, the next songs come from that phase, the way you used to listen to them then. Songs the player picked at random help it learn what you like but not which phase you are in, until you pick them yourself. Skipped songs are played less after the song they were skipped after. It needs some history before it can do this; until then it picks at random.
 
-### Folder Navigation
-- **`/cd <folder-path>`**: Navigate to the folder where the downloaded songs are stored. The path may contain spaces, start with `~` (your home folder) or be relative; `/cd default` goes back to `~/Music`.
+### Your Library
+The player keeps a library of your songs (their names, paths and when each last started playing) in `~/.go_music/library.json`, so it remembers them between runs. The last played time is updated every time a song starts, including each repeat when loop is on. Songs can come from any number of folders:
 
-    This will remain the same for all the sessions. 
-    By default, the folder is set to the `music` folder in the user home directory.
+- **`~/Music`** is imported every time the player starts, so new files there show up on their own. It is created if missing, and downloads are saved there.
+- **`/import <folder>`** adds every `.mp3` under a folder (subfolders too). The path may contain spaces, start with `~` (your home folder) or be relative; `/import ` suggests folders as you type. Imported folders are remembered, but not rescanned at start: run **`/import`** alone to rescan them all (it adds new files and drops songs whose files are gone), or `/import <folder>` again for one. A big folder imports in the background; `Ctrl+C` cancels it.
+- **`/forget <folder>`** removes a folder (and folders imported inside it) from the library. Nothing is deleted from disk. `~/Music` can't be forgotten.
+- **`/folders`** lists the imported folders.
+
+At start, songs whose files were deleted are dropped. If an imported folder can't be reached (an unplugged drive), its songs are hidden but kept in the library, and come back the next time the player starts with the folder there (or after `/import`).
+
+### Where Settings Are Kept
+Everything the player saves is in `~/.go_music`: the library, the listening history, the next song mode, the width and logs settings, and the custom command name. Older versions used `~/.config/dhvani`; the first start of this version moves that folder to `~/.go_music`, and the music folder chosen there with the old `/cd` command is imported.
 
 # 
 That's all for now. 

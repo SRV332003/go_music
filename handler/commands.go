@@ -43,7 +43,9 @@ func init() {
 		{name: "mode", args: "[random|gsp|mix]", desc: "how the next song is chosen", run: modeCmd},
 		{name: "skip", args: "<sec>", desc: "seek by seconds, negative goes back", run: skipCmd},
 		{name: "ls", desc: "list your songs with their ids", run: func(string) { filemanager.ListFiles() }},
-		{name: "cd", args: "<folder>", desc: "change the music folder", needsArg: true, run: cdCmd},
+		{name: "import", args: "[folder]", desc: "add a folder's songs to the library; alone, rescan all folders", run: importCmd},
+		{name: "forget", args: "<folder>", desc: "remove an imported folder from the library (files stay)", needsArg: true, run: forgetCmd},
+		{name: "folders", desc: "list the imported folders", run: foldersCmd},
 		{name: "download", args: "<link>", desc: "download a YouTube link and play it", needsArg: true, run: func(a string) { download(a, "") }},
 		{name: "alias", args: "[name|remove]", desc: "the custom command name", run: aliasCmd},
 		{name: "width", args: "[percent|default]", desc: "how much of the terminal's width the player takes", run: widthCmd},
@@ -117,7 +119,7 @@ func playCmd(arg string) {
 func randomCmd(string) {
 	song := filemanager.GetRandom()
 	if song.Path == "" {
-		tui.Println("No songs in", filemanager.MusicDir)
+		tui.Println(filemanager.EmptyMessage())
 		return
 	}
 	player.PlayRandom(song)
@@ -145,12 +147,84 @@ func skipCmd(arg string) {
 	player.Skip(i)
 }
 
-func cdCmd(dir string) {
-	if dir == "" {
-		tui.Println("Usage: /cd <folder>  (/cd default = ~/Music)")
+var importing bool // only touched on the UI goroutine
+
+// importCmd imports a folder, or rescans every imported folder, in the
+// background (a big folder can take a while to walk).
+func importCmd(arg string) {
+	if importing {
+		tui.Println("An import is already running; wait for it or press ctrl+c to cancel it.")
 		return
 	}
-	filemanager.SetMusicDir(dir)
+	dirs := []string{arg}
+	label := "importing " + tildePath(filemanager.ResolveDir(arg)) + "…"
+	if arg == "" {
+		dirs = filemanager.Folders()
+		label = fmt.Sprintf("rescanning %d folders…", len(dirs))
+	}
+	importing = true
+	ctx, cancel := context.WithCancel(context.Background())
+	done := tui.Busy(label, cancel)
+	go func() {
+		type result struct {
+			r   filemanager.ImportResult
+			dir string
+			err error
+		}
+		var results []result
+		for _, d := range dirs {
+			r, err := filemanager.Import(ctx, d)
+			results = append(results, result{r, d, err})
+			if err == filemanager.ErrCanceled {
+				break
+			}
+		}
+		done()
+		cancel()
+		tui.Post(func() {
+			importing = false
+			for _, x := range results {
+				switch {
+				case x.err == filemanager.ErrCanceled:
+					tui.Println(tui.Muted.Sprint("Import canceled."))
+				case x.err != nil:
+					tui.Println("Could not import:", x.err)
+				default:
+					msg := fmt.Sprintf("%s: %d new songs", tildePath(x.r.Dir), x.r.Added)
+					if x.r.Removed > 0 {
+						msg += fmt.Sprintf(", %d gone", x.r.Removed)
+					}
+					tui.Println(tui.Accent.Sprint("✓ ") + msg)
+				}
+			}
+			tui.Printf("%d songs in the library.\n", filemanager.LenFiles())
+		})
+	}()
+}
+
+func forgetCmd(arg string) {
+	if arg == "" {
+		tui.Println("Usage: /forget <folder>  (see /folders)")
+		return
+	}
+	n, err := filemanager.Forget(arg)
+	if err != nil {
+		tui.Println(err)
+		return
+	}
+	tui.Printf("Removed %s and its %d songs from the library (the files are still there).\n",
+		tildePath(filemanager.ResolveDir(arg)), n)
+}
+
+func foldersCmd(string) {
+	for _, f := range filemanager.Folders() {
+		meta := fmt.Sprintf("%d songs", filemanager.FolderSongs(f))
+		if f == filemanager.MusicDir {
+			meta += ", imported at every start; downloads go here"
+		}
+		tui.Println(tildePath(f) + "  " + tui.Muted.Sprint(meta))
+	}
+	tui.Println(tui.Muted.Sprint("/import <folder> adds one · /import rescans them all · /forget <folder> removes one"))
 }
 
 func modeCmd(arg string) {
@@ -190,6 +264,7 @@ func aliasCmd(arg string) {
 // Quit saves the history and exits.
 func Quit() {
 	player.Shutdown()
+	filemanager.Flush()
 	tui.Stop()
 	fmt.Println("Bye Bye! Miss You :')")
 	os.Exit(0)

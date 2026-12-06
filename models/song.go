@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"time"
 )
 
 // Truncate returns s cut to at most n characters (runes, not bytes, so a
@@ -12,9 +13,10 @@ func Truncate(s string, n int) string {
 }
 
 type Song struct {
-	ID   int
-	Name string
-	Path string
+	ID         int
+	Name       string
+	Path       string
+	LastPlayed time.Time // when it last started playing; zero if never
 }
 
 func (s Song) String() string {

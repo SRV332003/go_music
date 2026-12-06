@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/SRV332003/go_music/appdir"
 	"github.com/SRV332003/go_music/cmdname"
 	"github.com/SRV332003/go_music/filemanager"
 	"github.com/SRV332003/go_music/handler"
@@ -81,6 +82,7 @@ func main() {
 	log.SetFlags(log.Ltime)
 	log.SetOutput(tui.LogWriter())
 
+	appdir.Migrate() // ~/.config/dhvani -> ~/.go_music, before anything reads it
 	filemanager.Load()
 	cmdname.PromptFirstRun() // before the UI takes the terminal
 	recom.Load()

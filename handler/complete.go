@@ -137,8 +137,13 @@ func completeCommand(s string) ([]tui.Row, string) {
 			return []tui.Row{{Name: "remove", Desc: "delete the custom command name", Line: head + "remove"}}, ""
 		}
 		return nil, "/alias <name> sets it · /alias remove deletes it · /alias alone shows it"
-	case "cd":
+	case "import":
+		if arg == "" {
+			return nil, "a folder to add (~, relative paths and spaces work) · alone, rescan all imported folders"
+		}
 		return completeDir(head, arg)
+	case "forget":
+		return completeFolders(head, arg)
 	case "skip":
 		return nil, "seconds to seek, negative goes back (default 10)"
 	case "download":
@@ -155,7 +160,7 @@ func completePlay(head, arg string) ([]tui.Row, string) {
 	n := filemanager.LenFiles()
 	if arg == "" {
 		if n == 0 {
-			return nil, "no songs in " + filemanager.MusicDir
+			return nil, "no songs yet · /import <folder> adds a folder"
 		}
 		return nil, fmt.Sprintf("a song id (1-%d, see /ls) or part of its name", n)
 	}
@@ -178,9 +183,9 @@ func completePlay(head, arg string) ([]tui.Row, string) {
 }
 
 // completeDir lists the folders that complete the path being typed,
-// resolving it the way filemanager.SetMusicDir does.
+// resolving it the way filemanager.ResolveDir does.
 func completeDir(head, arg string) ([]tui.Row, string) {
-	hint := "the folder with your songs (~, relative paths and spaces work)"
+	hint := "a folder with songs (~, relative paths and spaces work)"
 	var rows []tui.Row
 	if arg != "" && strings.HasPrefix("default", arg) {
 		rows = append(rows, tui.Row{Name: "default", Desc: "~/Music", Line: head + "default"})
@@ -230,4 +235,23 @@ func completeDir(head, arg string) ([]tui.Row, string) {
 		rows = append(rows, tui.Row{Name: name + string(os.PathSeparator), Line: head + dirText + name + string(os.PathSeparator)})
 	}
 	return rows, hint
+}
+
+// completeFolders lists the imported folders whose path holds what is typed.
+func completeFolders(head, arg string) ([]tui.Row, string) {
+	var rows []tui.Row
+	for _, f := range filemanager.Folders() {
+		if f == filemanager.MusicDir {
+			continue // imported at every start, cannot be forgotten
+		}
+		t := tildePath(f)
+		if arg != "" && !strings.Contains(strings.ToLower(t), strings.ToLower(arg)) && !strings.Contains(strings.ToLower(f), strings.ToLower(arg)) {
+			continue
+		}
+		rows = append(rows, tui.Row{Name: t, Meta: fmt.Sprintf("%d songs", filemanager.FolderSongs(f)), Line: head + f})
+	}
+	if len(rows) == 0 {
+		return nil, "no imported folder to remove (~/Music always stays)"
+	}
+	return rows, "removes the folder's songs from the library; the files stay"
 }
