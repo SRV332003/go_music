@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"github.com/SRV332003/go_music/cmdname"
 	"github.com/SRV332003/go_music/downloader"
 	"github.com/SRV332003/go_music/filemanager"
 	"github.com/SRV332003/go_music/player"
@@ -77,6 +78,29 @@ func randomSongHandler(args []string) {
 	player.Play(song)
 }
 
+// aliasHandler shows, sets or removes the custom command name that starts
+// the player in addition to go_music.
+func aliasHandler(args []string) {
+	switch {
+	case len(args) == 0:
+		if name := cmdname.Current(); name != "" {
+			fmt.Printf("Start the player with `%s` or `%s`.\n", name, cmdname.DefaultName)
+		} else {
+			fmt.Println("No custom command name. Set one with: alias <name>")
+		}
+	case len(args) == 1 && args[0] == "remove":
+		if err := cmdname.Remove(); err != nil {
+			fmt.Println(err)
+		}
+	case len(args) == 1:
+		if err := cmdname.Set(args[0]); err != nil {
+			fmt.Println(err)
+		}
+	default:
+		fmt.Println("Usage: alias <name> | alias remove | alias")
+	}
+}
+
 func exitHandler(args []string) {
 	fmt.Println("Bye Bye! Miss You :')")
 	os.Exit(0)
@@ -143,7 +167,8 @@ cd <folder>              --> changes the music directory and reloads the files (
 ~ <youtube-song-link>    --> download the audio of the link in music directory and play
 skip <second>            --> skip the current song by given seconds (default = 10sec)
 ls                       --> shows all songs in music directory with ids
-play <id>                --> play the song with given id`)
+play <id>                --> play the song with given id
+alias <name>             --> start the player with <name> as well as go_music (alias = show, alias remove = delete)`)
 	if notices := bundledNotices(); notices != "" {
 		fmt.Print("\n\nThis software uses libraries from the FFmpeg project under the LGPLv3, and yt-dlp (GPLv3+).\n" +
 			"Licenses and source locations: " + notices)

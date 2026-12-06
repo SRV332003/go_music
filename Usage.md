@@ -45,6 +45,15 @@ Press `Ctrl+C` while a search or download is running to cancel it; the player ke
 - **`: <query>`**: Search for a song on YouTube, download it, and play it.
 - **`~ <video-link>`**: Download a song from the given YouTube video link and play it.
 
+### Custom Command Name
+The first time you start the app in a terminal, it asks for a command name to start it with (for example `dhvani`). Press `Enter` to skip. Both the custom name and `go_music` start the player.
+
+- **`alias <name>`**: Set or change the custom command name.
+- **`alias`**: Show the current custom command name.
+- **`alias remove`**: Remove the custom command name. `go_music` keeps working.
+
+The name is a link (a `.cmd` file on Windows) next to `go_music`. If that folder isn't writable (e.g. `/usr/local/bin`), it goes in `~/.local/bin` (Windows: `%LOCALAPPDATA%\dhvani\bin`), and the app tells you how to add that folder to your `PATH`.
+
 ### Folder Navigation
 - **`cd <folder-path>`**: Navigate to the folder where the downloaded songs are stored. The path may contain spaces, start with `~` (your home folder) or be relative; `cd default` goes back to `~/Music`.
 

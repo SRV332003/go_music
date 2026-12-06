@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/SRV332003/go_music/cmdname"
 	"github.com/SRV332003/go_music/handler"
 
 	"github.com/eiannone/keyboard"
@@ -12,7 +13,9 @@ import (
 
 func main() {
 
-	handler.ClearScr()
+	if !cmdname.PromptFirstRun() {
+		handler.ClearScr()
+	}
 	fmt.Print(color.CyanString("dhvani > "))
 
 	for {

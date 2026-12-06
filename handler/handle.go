@@ -34,6 +34,8 @@ func HandleWordCommands(s string) {
 			cdHandler(strings.TrimSpace(s[len(fields[0]):]))
 		case "skip":
 			skipHandler(args)
+		case "alias":
+			aliasHandler(args)
 		case "exit":
 			// Leave command mode (as documented in Usage.md).
 		default:
