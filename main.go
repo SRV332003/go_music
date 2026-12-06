@@ -2,50 +2,115 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
+	"os/signal"
+	"runtime/debug"
+	"strings"
+	"syscall"
 
 	"github.com/SRV332003/go_music/cmdname"
+	"github.com/SRV332003/go_music/filemanager"
 	"github.com/SRV332003/go_music/handler"
-	"github.com/SRV332003/go_music/player"
 	"github.com/SRV332003/go_music/recom"
-
-	"github.com/eiannone/keyboard"
-	"github.com/fatih/color"
+	"github.com/SRV332003/go_music/tui"
 )
+
+// Set by GoReleaser at release build time (-X main.version=...). Local
+// builds keep the defaults and take what Go recorded in the binary instead.
+var (
+	version = ""
+	commit  = ""
+	date    = ""
+	builtBy = ""
+)
+
+// versionText describes this build.
+func versionText() string {
+	v, c, d, by := version, commit, date, builtBy
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				if c == "" {
+					c = s.Value
+				}
+			case "vcs.time":
+				if d == "" {
+					d = s.Value
+				}
+			}
+		}
+		if v == "" {
+			// e.g. v1.2.1-0.2026...-d48634d2074a (+dirty with uncommitted
+			// changes), or (devel) under go run.
+			v = info.Main.Version
+		}
+	}
+	if v == "" {
+		v = "unknown"
+	}
+	out := "go_music " + v
+	if len(c) > 7 {
+		c = c[:7]
+	}
+	if c != "" {
+		out += "\ncommit " + c
+	}
+	if d != "" {
+		out += "\nbuilt " + d
+	}
+	if by != "" {
+		out += " by " + by
+	}
+	return out
+}
 
 func main() {
 
-	if !cmdname.PromptFirstRun() {
-		handler.ClearScr()
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--version", "-v", "version":
+			fmt.Println(versionText())
+			return
+		}
 	}
+
+	// System logs go to the UI's logs box (kept from here, shown once the
+	// UI runs).
+	log.SetFlags(log.Ltime)
+	log.SetOutput(tui.LogWriter())
+
+	filemanager.Load()
+	cmdname.PromptFirstRun() // before the UI takes the terminal
 	recom.Load()
-	fmt.Print(color.CyanString("dhvani > "))
 
-	for {
+	// The terminal is in raw mode, so Ctrl+C is a key, not a signal; these
+	// come from outside (kill, a closed terminal). Quit saves the history
+	// and gives the terminal back.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGHUP, os.Interrupt)
+	go func() {
+		<-sig
+		tui.Post(handler.Quit)
+	}()
 
-		char, key, err := keyboard.GetSingleKey()
-		if err != nil {
-			// No usable terminal (stdin closed or not a terminal).
-			fmt.Fprintln(os.Stderr, "\nCannot read the keyboard:", err)
-			player.Shutdown()
-			os.Exit(1)
-		}
+	handler.Run(shortVersion())
+}
 
-		if char == ':' {
-
-			fmt.Print(color.HiRedString("\rdhvani >> "))
-			handler.HandleWordInputs()
-			fmt.Print(color.CyanString("dhvani > "))
-
-		} else {
-
-			if handler.HandleCommand(char, key) {
-				fmt.Print(color.CyanString("dhvani > "))
-				continue
-			} else {
-				fmt.Print(color.CyanString("\rdhvani > "))
-			}
+// shortVersion is the version for the banner, e.g. v1.3.0.
+func shortVersion() string {
+	v := version
+	if v == "" {
+		if info, ok := debug.ReadBuildInfo(); ok {
+			v = info.Main.Version
 		}
 	}
-
+	if v == "" || v == "(devel)" {
+		return "dev"
+	}
+	if i := strings.Index(v, "-0."); i > 0 { // a pseudo-version: keep the base
+		v = v[:i] + "-dev"
+	}
+	return v
 }

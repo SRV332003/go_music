@@ -5,9 +5,9 @@ import (
 	"log"
 	"math"
 	"os"
+	"path/filepath"
 	"time"
 
-	"github.com/fatih/color"
 	"github.com/gopxl/beep"
 	"github.com/gopxl/beep/effects"
 	"github.com/gopxl/beep/mp3"
@@ -16,6 +16,7 @@ import (
 	"github.com/SRV332003/go_music/filemanager"
 	"github.com/SRV332003/go_music/recom"
 	"github.com/SRV332003/go_music/recom/gsp"
+	"github.com/SRV332003/go_music/tui"
 )
 
 // streamer is what the pipeline plays: the decoder, resampled to
@@ -68,13 +69,13 @@ func PlayRandom(song filemanager.Song) error { return play(song, gsp.Auto, gsp.V
 func play(song filemanager.Song, src, via string) error {
 
 	if song.Path == "" {
-		fmt.Println("Song not found")
+		tui.Println("Song not found")
 		return fmt.Errorf("song not found")
 	}
 
 	s, fmtt, err := openSong(song.Path)
 	if err != nil {
-		fmt.Println("Could not open", song.Path, ":", err)
+		tui.Println("Could not open", song.Path, ":", err)
 		return err
 	}
 
@@ -90,27 +91,31 @@ func play(song filemanager.Song, src, via string) error {
 	if speakerRate == 0 {
 		if err := speaker.Init(fmtt.SampleRate, fmtt.SampleRate.N(time.Second/10)); err != nil {
 			s.Close()
-			fmt.Println("Could not open audio output:", err)
+			tui.Println("Could not open audio output:", err)
 			return err
 		}
 		speakerRate = fmtt.SampleRate
 	}
 
+	log.Printf("player: %s (%d Hz, %d ch) %s", filepath.Base(song.Path), fmtt.SampleRate, fmtt.NumChannels, src)
 	setStream(s, fmtt)
 	fresh, nextPressed = true, false
 	ctrl.Streamer, ctrl.Paused = beep.Iterate(iterator), false
 	begin(song, src, via)
 	speaker.Play(volume)
 
-	fmt.Println("Playing", song.ID, "\b..", song.Name)
-	// filemanager.UpdateUsage(song)
+	why := "you picked"
+	if src == gsp.Auto {
+		why = "random"
+	}
+	tui.Println(tui.Accent.Sprint("▶ ") + filemanager.Title(song.Name) + "  " + tui.Dim.Sprint(why))
 
 	return nil
 }
 
 func PausePlay() {
 	if seeker == nil {
-		fmt.Println("\rNothing is playing")
+		tui.Println("Nothing is playing. Type a song name to play one.")
 		return
 	}
 	speaker.Lock()
@@ -128,7 +133,7 @@ func Skip(t int) {
 	err := seeker.Seek(targetSeek)
 	speaker.Unlock()
 	if err != nil {
-		log.Println(err)
+		tui.Println(err)
 	}
 }
 
@@ -155,6 +160,7 @@ func setStream(s beep.StreamSeekCloser, fmtt beep.Format) {
 	seeker, format = s, fmtt
 	var out beep.Streamer = s
 	if fmtt.SampleRate != speakerRate {
+		log.Printf("player: resampling %d Hz to %d Hz", fmtt.SampleRate, speakerRate)
 		out = beep.Resample(4, fmtt.SampleRate, speakerRate, s)
 	}
 	heard = &counter{s: out}
@@ -194,7 +200,7 @@ func iterator() beep.Streamer {
 	}
 	s, fmtt, err := openSong(song.Path)
 	if err != nil {
-		fmt.Println("\rCould not open", song.Path, ":", err)
+		tui.Println("Could not open", song.Path, ":", err)
 		recom.Unplayable(song.Path)
 		seeker.Seek(0) // keep playing the current song
 		begin(prev, prevSrc, prevVia)
@@ -202,10 +208,10 @@ func iterator() beep.Streamer {
 	}
 	// Keep ctrl and volume: they are what the speaker is playing, so pause
 	// and volume keep working across the change.
+	log.Printf("player: next %s (%d Hz) via %s", filepath.Base(song.Path), fmtt.SampleRate, via)
 	setStream(s, fmtt)
 	begin(song, gsp.Auto, via)
-	fmt.Println("\rPlaying", song, color.HiBlackString("("+why+")"))
-	fmt.Print(color.CyanString("dhvani > "))
+	tui.Println(tui.Accent.Sprint("▶ ") + filemanager.Title(song.Name) + "  " + tui.Dim.Sprint(why))
 
 	return streamer
 }
@@ -306,4 +312,30 @@ func ChangeVolume(n float64) {
 		volume.Volume = v
 	}
 	speaker.Unlock()
+}
+
+// State is what the status line shows.
+type State struct {
+	Title    string // "" when nothing is playing
+	Pos, Len time.Duration
+	Paused   bool
+	Loop     bool
+	Volume   int // percent of the file's own loudness
+}
+
+// Now describes what is playing.
+func Now() State {
+	st := State{Loop: loop, Volume: int(math.Round(math.Pow(2, volume.Volume) * 100))}
+	if seeker == nil {
+		return st
+	}
+	speaker.Lock()
+	defer speaker.Unlock()
+	rate := format.SampleRate
+	st.Title = filemanager.Title(cur.song.Name)
+	st.Pos = rate.D(seeker.Position())
+	st.Len = rate.D(seeker.Len())
+	st.Paused = ctrl.Paused
+	st.Volume = int(math.Round(math.Pow(2, volume.Volume) * 100))
+	return st
 }

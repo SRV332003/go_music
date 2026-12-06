@@ -1,0 +1,339 @@
+// Package handler is the player's side of the terminal UI: what typed lines
+// do (Submit), what is suggested while typing (complete), the status line,
+// and the keys that act on an empty input.
+//
+// Typed text searches the library, a line starting with / is a command, and
+// a link is downloaded. Keep the commands table, help() and Usage.md in step.
+package handler
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/SRV332003/go_music/cmdname"
+	"github.com/SRV332003/go_music/downloader"
+	"github.com/SRV332003/go_music/filemanager"
+	"github.com/SRV332003/go_music/player"
+	"github.com/SRV332003/go_music/recom"
+	"github.com/SRV332003/go_music/tui"
+)
+
+// command is a slash command.
+type command struct {
+	name, args, desc string
+	needsArg         bool // Enter on its row completes "/name " instead of running
+	hidden           bool // not listed (used by rows, or an old name)
+	run              func(arg string)
+}
+
+var commands []command
+
+func init() {
+	commands = []command{
+		{name: "play", args: "<id|name>", desc: "play a song by id or name", needsArg: true, run: playCmd},
+		{name: "next", desc: "skip to the next song", run: func(string) { player.Next() }},
+		{name: "pause", desc: "pause or resume (space)", run: func(string) { player.PausePlay() }},
+		{name: "random", desc: "play a random song", run: randomCmd},
+		{name: "loop", desc: "repeat this song", run: loopCmd},
+		{name: "mode", args: "[random|gsp|mix]", desc: "how the next song is chosen", run: modeCmd},
+		{name: "skip", args: "<sec>", desc: "seek by seconds, negative goes back", run: skipCmd},
+		{name: "ls", desc: "list your songs with their ids", run: func(string) { filemanager.ListFiles() }},
+		{name: "cd", args: "<folder>", desc: "change the music folder", needsArg: true, run: cdCmd},
+		{name: "download", args: "<link>", desc: "download a YouTube link and play it", needsArg: true, run: func(a string) { download(a, "") }},
+		{name: "alias", args: "[name|remove]", desc: "the custom command name", run: aliasCmd},
+		{name: "view", args: "[full|phone]", desc: "80% of the terminal, or a phone-sized column", run: viewCmd},
+		{name: "logs", args: "[on|off]", desc: "show or hide the logs box", run: logsCmd},
+		{name: "clear", desc: "clear the output", run: func(string) { tui.Clear() }},
+		{name: "help", desc: "show what you can do", run: func(string) { help() }},
+		{name: "quit", desc: "exit the player (ctrl+c)", run: func(string) { Quit() }},
+		{name: "yt", args: "<query>", desc: "search YouTube", hidden: true, run: youtubeSearch},
+		{name: "exit", hidden: true, run: func(string) { Quit() }},
+	}
+}
+
+func findCommand(name string) (command, bool) {
+	name = strings.ToLower(name)
+	for _, c := range commands {
+		if c.name == name {
+			return c, true
+		}
+	}
+	return command{}, false
+}
+
+// Submit runs a line: a /command, a link, or a search.
+func Submit(line string) {
+	line = strings.TrimSpace(line)
+	switch {
+	case line == "":
+	case strings.HasPrefix(line, "/"):
+		name, arg, _ := strings.Cut(line[1:], " ")
+		c, ok := findCommand(name)
+		if !ok {
+			tui.Printf("Unknown command /%s. Type / to see them all.\n", name)
+			return
+		}
+		c.run(strings.TrimSpace(arg))
+	case isLink(line):
+		download(line, "")
+	default:
+		// Text without a picked row (or without a terminal): the best match
+		// of the library, else YouTube.
+		if m := filemanager.Matches(line, 1); len(m) > 0 {
+			player.Play(m[0])
+			return
+		}
+		youtubeSearch(line)
+	}
+}
+
+func isLink(s string) bool {
+	return !strings.ContainsAny(s, " \t") && (strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") ||
+		strings.HasPrefix(s, "www.youtube.") || strings.HasPrefix(s, "youtube.com/") || strings.HasPrefix(s, "youtu.be/"))
+}
+
+func playCmd(arg string) {
+	if arg == "" {
+		player.PausePlay()
+		return
+	}
+	if id, err := strconv.Atoi(arg); err == nil {
+		player.Play(filemanager.GetSongByID(id - 1)) // Play reports a missing song
+		return
+	}
+	m := filemanager.Matches(arg, 1)
+	if len(m) == 0 {
+		tui.Printf("No song matches %q.\n", arg)
+		return
+	}
+	player.Play(m[0])
+}
+
+func randomCmd(string) {
+	song := filemanager.GetRandom()
+	if song.Path == "" {
+		tui.Println("No songs in", filemanager.MusicDir)
+		return
+	}
+	player.PlayRandom(song)
+}
+
+func loopCmd(string) {
+	player.SetLoop(!player.GetLoop())
+	if player.GetLoop() {
+		tui.Println("Loop on: this song repeats.")
+	} else {
+		tui.Println("Loop off.")
+	}
+}
+
+func skipCmd(arg string) {
+	if arg == "" {
+		player.Skip(10)
+		return
+	}
+	i, err := strconv.Atoi(arg)
+	if err != nil {
+		tui.Println("Usage: /skip <seconds>  (negative goes back)")
+		return
+	}
+	player.Skip(i)
+}
+
+func cdCmd(dir string) {
+	if dir == "" {
+		tui.Println("Usage: /cd <folder>  (/cd default = ~/Music)")
+		return
+	}
+	filemanager.SetMusicDir(dir)
+}
+
+func modeCmd(arg string) {
+	if arg == "" {
+		tui.Print(recom.Status())
+		return
+	}
+	m := strings.ToLower(arg)
+	if err := recom.SetMode(recom.Mode(m)); err != nil {
+		tui.Println(err)
+		return
+	}
+	tui.Println("Next song mode:", m)
+}
+
+func aliasCmd(arg string) {
+	switch {
+	case arg == "":
+		if name := cmdname.Current(); name != "" {
+			tui.Printf("Start the player with `%s` or `%s`.\n", name, cmdname.DefaultName)
+		} else {
+			tui.Println("No custom command name. Set one with: /alias <name>")
+		}
+	case arg == "remove":
+		if err := cmdname.Remove(); err != nil {
+			tui.Println(err)
+		}
+	case !strings.Contains(arg, " "):
+		if err := cmdname.Set(arg); err != nil {
+			tui.Println(err)
+		}
+	default:
+		tui.Println("Usage: /alias <name> | /alias remove | /alias")
+	}
+}
+
+// Quit saves the history and exits.
+func Quit() {
+	player.Shutdown()
+	tui.Stop()
+	fmt.Println("Bye Bye! Miss You :')")
+	os.Exit(0)
+}
+
+// ---- YouTube ----
+
+const ytResults = 8
+
+// youtubeSearch searches YouTube in the background; the results replace the
+// suggestions, with the query back in the input.
+func youtubeSearch(q string) {
+	if q == "" {
+		tui.Println("Usage: /yt <query>")
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := tui.Busy("searching YouTube…", cancel)
+	go func() {
+		res, err := downloader.FetchSearch(ctx, q, ytResults)
+		done()
+		cancel()
+		tui.Post(func() {
+			switch {
+			case err == downloader.ErrCanceled:
+				tui.Println(tui.Muted.Sprint("YouTube search canceled."))
+			case err != nil:
+				tui.Println("YouTube search failed:", err)
+			case len(res) == 0:
+				tui.Printf("No YouTube results for %q.\n", q)
+			default:
+				rows := make([]tui.Row, len(res))
+				for i, r := range res {
+					rows[i] = tui.Row{
+						Name: r.Title, Desc: r.Channel, Meta: r.Duration,
+						Line: q,
+						Run:  "/download " + r.URL,
+						Echo: "download: " + r.Title,
+					}
+					ytTitles.Store(r.URL, r.Title)
+				}
+				tui.Pin(q, rows)
+			}
+		})
+	}()
+}
+
+// ytTitles remembers result titles by URL, to name downloads.
+var ytTitles sync.Map
+
+var downloading bool // only touched on the UI goroutine
+
+// download fetches url in the background, showing a progress line, then
+// adds the song to the library and plays it.
+func download(url, title string) {
+	if url == "" {
+		tui.Println("Usage: /download <youtube-link>")
+		return
+	}
+	if downloading {
+		tui.Println("A download is already running; wait for it or press ctrl+c to cancel it.")
+		return
+	}
+	if title == "" {
+		if t, ok := ytTitles.Load(url); ok {
+			title = t.(string)
+		} else {
+			title = url
+		}
+	}
+	downloading = true
+	ctx, cancel := context.WithCancel(context.Background())
+	job := tui.StartJob(tui.Accent.Sprint("↓ ")+tui.Truncate(title, 40), cancel)
+	job.Progress(tui.Muted.Sprint("starting…"))
+	go func() {
+		dest, err := downloader.Getfile(ctx, url, func(f float64, speed string) {
+			if f < 0 {
+				job.Progress(tui.Muted.Sprint("converting to mp3…"))
+				return
+			}
+			job.Progress(tui.Bar(f, 24) + tui.Muted.Sprintf("  %3.0f%%  %s", f*100, speed))
+		})
+		job.Done()
+		cancel()
+		tui.Post(func() {
+			downloading = false
+			switch {
+			case err == downloader.ErrCanceled:
+				tui.Println(tui.Muted.Sprint("Download canceled."))
+			case err != nil:
+				tui.Println("Download failed:", err)
+			default:
+				tui.Println(tui.Accent.Sprint("✓ ") + "saved " + filepath.Base(dest))
+				player.Play(filemanager.AddSong(dest))
+			}
+		})
+	}()
+}
+
+// ---- help ----
+
+func help() {
+	k := func(key, what string) string { return fmt.Sprintf("  %-14s %s\n", key, tui.Muted.Sprint(what)) }
+	var b strings.Builder
+	b.WriteString(tui.AccentB.Sprint("Type") + "\n")
+	b.WriteString(k("a song name", "search your library; the last row searches YouTube"))
+	b.WriteString(k("/", "list the commands"))
+	b.WriteString(k("a link", "download it and play it"))
+	b.WriteString(tui.AccentB.Sprint("Keys") + "\n")
+	b.WriteString(k("enter", "run the highlighted row (or what you typed)"))
+	b.WriteString(k("tab  →", "complete without running"))
+	b.WriteString(k("↑ ↓", "move in the list"))
+	b.WriteString(k("esc", "close the list, then clear the input"))
+	b.WriteString(k("ctrl+c", "clear the input; cancel a download; on empty input, quit"))
+	b.WriteString(k("ctrl+p ctrl+n", "earlier lines you entered"))
+	b.WriteString(k("pgup pgdn", "scroll the output (alt+pgup/pgdn: the logs)"))
+	b.WriteString(tui.AccentB.Sprint("When the input is empty") + "\n")
+	b.WriteString(k("space", "pause / resume"))
+	b.WriteString(k("← →", "seek 10 seconds"))
+	b.WriteString(k("↑ ↓", "volume"))
+	b.WriteString(tui.AccentB.Sprint("Commands") + "\n")
+	for _, c := range commands {
+		if !c.hidden {
+			b.WriteString(k("/"+strings.TrimSpace(c.name+" "+c.args), c.desc))
+		}
+	}
+	if notices := bundledNotices(); notices != "" {
+		b.WriteString("\nThis software uses libraries from the FFmpeg project under the LGPLv3, and yt-dlp (GPLv3+).\n" +
+			"Licenses and source locations: " + notices + "\n")
+	}
+	tui.Print(b.String())
+}
+
+// bundledNotices returns the path of the third-party notices file installed
+// alongside bundled yt-dlp/FFmpeg (the Windows MSI), or "" when the tools come
+// from the system instead.
+func bundledNotices() string {
+	dir := downloader.BundledDir()
+	if dir == "" {
+		return ""
+	}
+	p := filepath.Join(dir, "licenses", "THIRD_PARTY_NOTICES.txt")
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
+}

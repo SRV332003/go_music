@@ -2,22 +2,33 @@
 // out to yt-dlp (https://github.com/yt-dlp/yt-dlp), which in turn uses ffmpeg
 // and ffprobe for the mp3 conversion. The tools are taken from BundledDir if
 // present (the Windows MSI installs them there), otherwise from PATH.
+//
+// yt-dlp runs with no terminal: its stdin is empty and its output is read
+// here, so it never writes over the player's screen.
 package downloader
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/SRV332003/go_music/filemanager"
 )
 
 const ytdlp = "yt-dlp"
+
+// ErrCanceled is returned when the context was canceled (Ctrl+C).
+var ErrCanceled = errors.New("canceled")
 
 // BundledDir is the "deps" folder next to the executable, where packages that
 // bundle yt-dlp and FFmpeg install them (and their licenses).
@@ -64,19 +75,16 @@ func ffmpegLocation() ([]string, error) {
 	return nil, nil
 }
 
-// runInterruptible runs a yt-dlp command so that Ctrl+C cancels just that
-// command: the terminal sends SIGINT to yt-dlp too, which stops it, while the
-// player catches the signal for the duration instead of exiting.
-func runInterruptible(run func() error) error {
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
-	defer signal.Stop(sig)
-	return run()
-}
+// progressTag starts the progress lines yt-dlp prints for us.
+const progressTag = "dhvani-progress"
+
+var ansiEsc = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
 // Getfile downloads the audio of the given YouTube URL as an mp3 into the
 // configured music directory and returns the path of the mp3 file.
-func Getfile(url string) (string, error) {
+// progress is called with the fraction done (0-1) and the speed while it
+// downloads, and with -1 while it converts to mp3. It may be nil.
+func Getfile(ctx context.Context, url string, progress func(done float64, speed string)) (string, error) {
 	ytdlpPath, err := findTool(ytdlp)
 	if err != nil {
 		return "", err
@@ -86,7 +94,13 @@ func Getfile(url string) (string, error) {
 		return "", err
 	}
 
-	log.Println("Fetching", url)
+	// Partial and intermediate files go to a folder of our own, so a
+	// canceled or failed download leaves nothing in the music folder.
+	tmp, err := os.MkdirTemp("", "dhvani-download-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
 
 	pathFile, err := os.CreateTemp("", "dhvani-path-*")
 	if err != nil {
@@ -102,19 +116,67 @@ func Getfile(url string) (string, error) {
 		"--no-playlist",
 		"--playlist-items", "1", // a playlist-only URL: just its first song
 		"--no-warnings",
+		// Only our progress lines on stdout, one per update.
+		"--quiet", "--progress", "--newline",
+		"--progress-template", "download:" + progressTag + " %(progress._percent_str)s %(progress._speed_str)s",
+		"--progress-template", "postprocess:" + progressTag + " convert",
 		// MusicDir goes in --paths, not the --output template, so a "%" in it
 		// is taken literally.
 		"--paths", filemanager.MusicDir,
+		"--paths", "temp:" + tmp,
 		"--output", "%(title)s.%(ext)s",
 		"--print-to-file", "after_move:filepath", pathFile.Name(),
 	}
 	args = append(args, ffmpegArgs...)
 	args = append(args, "--", url)
-	cmd := exec.Command(ytdlpPath, args...)
-	cmd.Stdout = os.Stdout // show yt-dlp's progress to the user
-	cmd.Stderr = os.Stderr
-	if err := runInterruptible(cmd.Run); err != nil {
+	cmd := exec.CommandContext(ctx, ytdlpPath, args...)
+	log.Printf("yt-dlp: download %s", url)
+	var stderr bytes.Buffer
+	logW, logDone := logLines("yt-dlp")
+	defer logDone()
+	cmd.Stderr = io.MultiWriter(&stderr, logW)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
 		return "", fmt.Errorf("yt-dlp failed: %w", err)
+	}
+	sc := bufio.NewScanner(out)
+	lastLogged := -10.0
+	for sc.Scan() {
+		line := ansiEsc.ReplaceAllString(sc.Text(), "")
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != progressTag {
+			log.Printf("yt-dlp: %s", line)
+			continue
+		}
+		if f[1] == "convert" {
+			log.Printf("yt-dlp: converting to mp3")
+			if progress != nil {
+				progress(-1, "")
+			}
+			continue
+		}
+		pct, err := strconv.ParseFloat(strings.TrimSuffix(f[1], "%"), 64)
+		if err != nil || progress == nil {
+			continue
+		}
+		if pct-lastLogged >= 10 || pct >= 100 && lastLogged < 100 {
+			log.Printf("yt-dlp: %s", strings.Join(f[1:], " "))
+			lastLogged = pct
+		}
+		speed := ""
+		if len(f) > 2 && f[2] != "Unknown" {
+			speed = f[2]
+		}
+		progress(pct/100, speed)
+	}
+	if err := cmd.Wait(); err != nil {
+		if ctx.Err() != nil {
+			return "", ErrCanceled
+		}
+		return "", fmt.Errorf("yt-dlp failed: %w: %s", err, lastLine(stderr.String()))
 	}
 
 	b, err := os.ReadFile(pathFile.Name())
@@ -126,43 +188,82 @@ func Getfile(url string) (string, error) {
 	if dest == "" {
 		return "", fmt.Errorf("yt-dlp did not report a downloaded file")
 	}
-
-	log.Println("Saved file at", dest)
+	log.Printf("yt-dlp: saved %s", dest)
 	return dest, nil
 }
 
-// FetchSearch returns up to n YouTube results for searchStr, each as
-// [url, title, channel].
-func FetchSearch(searchStr string, n int) ([][]string, error) {
+// Result is one YouTube search result.
+type Result struct {
+	URL, Title, Channel, Duration string
+}
+
+// FetchSearch returns up to n YouTube results for searchStr.
+func FetchSearch(ctx context.Context, searchStr string, n int) ([]Result, error) {
 	ytdlpPath, err := findTool(ytdlp)
 	if err != nil {
 		return nil, err
 	}
 
 	var stderr bytes.Buffer
-	cmd := exec.Command(ytdlpPath,
+	cmd := exec.CommandContext(ctx, ytdlpPath,
 		"--flat-playlist",
 		"--no-warnings",
-		"--print", "%(url)s\t%(title)s\t%(channel)s",
+		"--print", "%(url)s\t%(title)s\t%(channel)s\t%(duration_string)s",
 		fmt.Sprintf("ytsearch%d:%s", n, searchStr),
 	)
-	cmd.Stderr = &stderr
-	var out []byte
-	err = runInterruptible(func() (err error) {
-		out, err = cmd.Output()
-		return err
-	})
+	logW, logDone := logLines("yt-dlp")
+	defer logDone()
+	cmd.Stderr = io.MultiWriter(&stderr, logW)
+	log.Printf("yt-dlp: search %q", searchStr)
+	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("yt-dlp search failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+		if ctx.Err() != nil {
+			return nil, ErrCanceled
+		}
+		return nil, fmt.Errorf("yt-dlp search failed: %w: %s", err, lastLine(stderr.String()))
 	}
 
-	results := [][]string{}
+	var results []Result
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		parts := strings.SplitN(line, "\t", 3)
-		if len(parts) != 3 || parts[0] == "" {
+		parts := strings.SplitN(line, "\t", 4)
+		if len(parts) < 3 || parts[0] == "" {
 			continue
 		}
-		results = append(results, []string{parts[0], strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])})
+		r := Result{URL: parts[0], Title: strings.TrimSpace(parts[1]), Channel: strings.TrimSpace(parts[2])}
+		if len(parts) == 4 && parts[3] != "NA" {
+			r.Duration = strings.TrimSpace(parts[3])
+			if secs, err := strconv.Atoi(r.Duration); err == nil { // under a minute: "6"
+				r.Duration = fmt.Sprintf("0:%02d", secs)
+			}
+		}
+		if r.Channel == "NA" {
+			r.Channel = ""
+		}
+		results = append(results, r)
 	}
+	log.Printf("yt-dlp: %d results for %q", len(results), searchStr)
 	return results, nil
+}
+
+// logLines writes what is written to it to the log, a line at a time,
+// until done is called.
+func logLines(prefix string) (w io.Writer, done func()) {
+	pr, pw := io.Pipe()
+	go func() {
+		sc := bufio.NewScanner(pr)
+		for sc.Scan() {
+			if line := strings.TrimSpace(ansiEsc.ReplaceAllString(sc.Text(), "")); line != "" {
+				log.Printf("%s: %s", prefix, line)
+			}
+		}
+	}()
+	return pw, func() { pw.Close() }
+}
+
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	return s
 }

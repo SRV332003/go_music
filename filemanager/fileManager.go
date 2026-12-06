@@ -3,6 +3,7 @@ package filemanager
 import (
 	"errors"
 	"fmt"
+	"github.com/SRV332003/go_music/tui"
 	"io/fs"
 	"log"
 
@@ -14,8 +15,6 @@ import (
 	"sync"
 
 	"github.com/SRV332003/go_music/models"
-
-	"golang.org/x/term"
 )
 
 type Song = models.Song
@@ -43,7 +42,10 @@ func ConfigDir() string { return configDir }
 var MusicDir string
 var defaultMusicDir = path.Join(userDir, "Music")
 
-func init() {
+// Load reads the music folder from the config file (creating the file if
+// missing) and scans it. main calls it once at startup, after handling
+// flags such as --version that must not scan the library.
+func Load() {
 
 	MusicDir = defaultMusicDir
 	b, err := os.ReadFile(configFile)
@@ -70,7 +72,7 @@ func init() {
 		os.MkdirAll(MusicDir, 0777)
 	}
 	if err := checkDir(MusicDir); err != nil {
-		fmt.Println(err, "- use `:cd <folder>` to choose your music folder.")
+		tui.Println(err, "- use `/cd <folder>` to choose your music folder.")
 		return
 	}
 	refreshList()
@@ -97,27 +99,27 @@ func checkDir(dir string) error {
 }
 
 func ListFiles() {
-	if len(files) == 0 {
-		fmt.Println("No songs in", MusicDir)
+	mutex.Lock()
+	songs := append([]Song(nil), files...)
+	mutex.Unlock()
+	if len(songs) == 0 {
+		tui.Println("No songs in", MusicDir)
 		return
 	}
-	// One 40-column entry per column that fits; at least one, also when the
-	// width is unknown (not a terminal) or narrower than 40.
-	n := 1
-	if cols, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
-		n = max(1, cols/40)
-	}
-	count := 0
-	for _, song := range files {
-		count += 1
-		if count%n == 0 {
-			fmt.Println(song)
+	// As many 40-column entries per line as fit (at least one).
+	const cell = 40
+	cols := max(1, tui.ContentWidth()/cell)
+	cellW := min(cell, tui.ContentWidth())
+	var line strings.Builder
+	for i, s := range songs {
+		entry := tui.Muted.Sprintf("%3d  ", s.ID+1) + Title(s.Name)
+		if (i+1)%cols == 0 || i == len(songs)-1 {
+			line.WriteString(tui.Truncate(entry, cellW))
+			tui.Println(line.String())
+			line.Reset()
 		} else {
-			fmt.Print(song, "\t")
+			line.WriteString(tui.Pad(entry, cellW))
 		}
-	}
-	if count%n != 0 {
-		fmt.Println()
 	}
 }
 
@@ -133,6 +135,14 @@ func songByID(id int) Song {
 		return files[id]
 	}
 	return Song{}
+}
+
+// Title is a song's name without the .mp3 ending.
+func Title(name string) string {
+	if ext := filepath.Ext(name); strings.EqualFold(ext, ".mp3") {
+		return strings.TrimSpace(name[:len(name)-len(ext)])
+	}
+	return name
 }
 
 // songName is the display name for a song file in the library.
@@ -198,7 +208,7 @@ func SetMusicDir(dir string) {
 	}
 
 	if err := checkDir(dir); err != nil {
-		fmt.Println(err)
+		tui.Println(err)
 		return
 	}
 	if dir == MusicDir {
@@ -206,12 +216,12 @@ func SetMusicDir(dir string) {
 	}
 
 	if err := writeConfig(dir); err != nil {
-		fmt.Println("Could not save the music folder:", err)
+		tui.Println("Could not save the music folder:", err)
 		return
 	}
 	MusicDir = dir
 	refreshList()
-	fmt.Println(len(files), "songs in", dir)
+	tui.Println(len(files), "songs in", dir)
 }
 
 // refreshList rescans MusicDir for mp3 files. Entries that cannot be read
@@ -237,7 +247,6 @@ func refreshList() {
 
 			song := Song{ID: len(files), Name: songName(path), Path: path}
 
-			fmt.Println(song)
 			files = append(files, song)
 			byPath[path] = song.ID
 		}

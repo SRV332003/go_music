@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/SRV332003/go_music/tui"
 	"io/fs"
+	"log"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -69,10 +71,10 @@ func Load() {
 
 	evs, bad, err := readHistory(historyFile())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		fmt.Println("Could not read the listening history:", err)
+		tui.Println("Could not read the listening history:", err)
 	}
 	if bad > 0 {
-		fmt.Println("Ignored", bad, "unreadable lines in", historyFile())
+		tui.Println("Ignored", bad, "unreadable lines in", historyFile())
 	}
 	events = evs
 	// A restart within a session carries on with it.
@@ -129,7 +131,7 @@ func writer(ch <-chan gsp.Event, done chan<- struct{}) {
 				err = endLine(f)
 			}
 			if err != nil {
-				fmt.Println("\rCould not save the listening history:", err)
+				tui.Println("Could not save the listening history:", err)
 				failed = true
 			}
 		}
@@ -138,7 +140,7 @@ func writer(ch <-chan gsp.Event, done chan<- struct{}) {
 		}
 		b, _ := json.Marshal(e)
 		if _, err := f.Write(append(b, '\n')); err != nil {
-			fmt.Println("\rCould not save the listening history:", err)
+			tui.Println("Could not save the listening history:", err)
 			f.Close()
 			f, failed = nil, true
 		}
@@ -168,7 +170,9 @@ func endLine(f *os.File) error {
 // remine builds a model from evs and makes it current.
 // If enough plays came in meanwhile, it learns again.
 func remine(evs []gsp.Event) {
+	start := time.Now()
 	m := gsp.Build(evs)
+	log.Printf("recom: model built from %d plays, %d sessions in %s", len(evs), m.Sessions, time.Since(start).Round(time.Millisecond))
 	mu.Lock()
 	model, mining = m, false
 	if fresh >= remineEvery {
@@ -214,7 +218,7 @@ func Record(e gsp.Event) {
 	}
 	mu.Unlock()
 	if full {
-		fmt.Println("\rListening history is behind; a play was not saved.")
+		tui.Println("Listening history is behind; a play was not saved.")
 	}
 }
 
@@ -260,6 +264,7 @@ func Next(current filemanager.Song) (song filemanager.Song, via, label string) {
 	}
 	useGSP := md == GSP || (md == Mix && rng.Intn(2) == 0)
 	mu.Unlock()
+	log.Printf("recom: next after %q, mode %s, habits=%v, context %d songs", filemanager.Title(current.Name), md, useGSP, len(ctx))
 
 	if useGSP {
 		skip := func(p string) bool {
@@ -305,6 +310,13 @@ func SetMode(m Mode) error {
 		return err
 	}
 	return os.WriteFile(modeFile(), []byte(m), 0666)
+}
+
+// CurrentMode is how the next song is chosen now.
+func CurrentMode() Mode {
+	mu.Lock()
+	defer mu.Unlock()
+	return mode
 }
 
 // Status describes the mode and what has been learned.

@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"github.com/SRV332003/go_music/tui"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -14,12 +15,37 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 
 	"golang.org/x/term"
 )
 
 // DefaultName is the command the app is installed as.
 const DefaultName = "go_music"
+
+// AppName is what the player calls itself (in its prompt) when the user has
+// not given it a name.
+const AppName = "dhvani"
+
+// name caches Name, which the player prints with every prompt, also from
+// the speaker goroutine; save clears it.
+var (
+	nameMu     sync.Mutex
+	cachedName string
+)
+
+// Name is what the player calls itself: the custom command name, or
+// AppName.
+func Name() string {
+	nameMu.Lock()
+	defer nameMu.Unlock()
+	if cachedName == "" {
+		if cachedName = Current(); cachedName == "" {
+			cachedName = AppName
+		}
+	}
+	return cachedName
+}
 
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`)
 
@@ -53,6 +79,9 @@ func save(a alias) error {
 	if err := os.MkdirAll(filepath.Dir(configFile()), 0777); err != nil {
 		return err
 	}
+	nameMu.Lock()
+	cachedName = ""
+	nameMu.Unlock()
 	return os.WriteFile(configFile(), []byte(a.Name+"\n"+a.Path+"\n"+a.Target+"\n"), 0666)
 }
 
@@ -75,22 +104,23 @@ func PromptFirstRun() (asked bool) {
 		return false
 	}
 
-	fmt.Println("Welcome! Pick a command name to start this player with, e.g. dhvani.")
-	fmt.Printf("`%s` will keep working too. Press Enter to skip.\n", DefaultName)
+	tui.Println("Welcome! What would you like to call me?")
+	tui.Printf("I'll go by that name, and you can start me with it (`%s` keeps working too).\n", DefaultName)
+	tui.Printf("Press Enter to keep calling me %s.\n", AppName)
 	in := bufio.NewReader(os.Stdin)
 	for {
-		fmt.Print("Command name: ")
+		tui.Print("My name: ")
 		line, err := in.ReadString('\n')
 		name := strings.TrimSpace(line)
 		if name == "" {
 			if err == nil { // not EOF/Ctrl+D without input: remember the choice
 				save(alias{})
-				fmt.Println("Skipped. Use `:alias <name>` inside the player to set one later.")
+				tui.Printf("%s it is. Use `/alias <name>` inside the player to rename me later.\n", AppName)
 			}
 			return true
 		}
 		if err := Set(name); err != nil {
-			fmt.Println(err)
+			tui.Println(err)
 			continue
 		}
 		return true
@@ -107,7 +137,7 @@ func Set(name string) error {
 	}
 	prev, _ := load()
 	if prev.Name == name && ownsLink(prev) {
-		fmt.Printf("`%s` already starts the player.\n", name)
+		tui.Printf("`%s` already starts the player.\n", name)
 		return nil
 	}
 
@@ -138,12 +168,12 @@ func Set(name string) error {
 		removeLink(prev)
 	}
 	if err := save(alias{Name: name, Path: linkPath, Target: target}); err != nil {
-		fmt.Println("Created the command, but could not save the setting:", err)
+		tui.Println("Created the command, but could not save the setting:", err)
 	}
 
-	fmt.Printf("Done! Start the player with `%s` or `%s`.\n", name, DefaultName)
+	tui.Printf("Done! I'm %s now. Start me with `%s` or `%s`.\n", name, name, DefaultName)
 	if !onPath(filepath.Dir(linkPath)) {
-		fmt.Printf("Note: %s is not on your PATH yet. Add it to use `%s`:\n  %s\n",
+		tui.Printf("Note: %s is not on your PATH yet. Add it to use `%s`:\n  %s\n",
 			filepath.Dir(linkPath), name, pathHint(filepath.Dir(linkPath)))
 	}
 	return nil
@@ -159,7 +189,7 @@ func Remove() error {
 	if err := save(alias{}); err != nil {
 		return err
 	}
-	fmt.Printf("Removed `%s`. Use `%s` to start the player.\n", prev.Name, DefaultName)
+	tui.Printf("Removed `%s`. I'm %s again; start me with `%s`.\n", prev.Name, AppName, DefaultName)
 	return nil
 }
 
@@ -266,7 +296,7 @@ func removeLink(a alias) {
 		return
 	}
 	if err := os.Remove(a.Path); err != nil {
-		fmt.Println("Could not remove", a.Path, ":", err)
+		tui.Println("Could not remove", a.Path, ":", err)
 	}
 }
 
