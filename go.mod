@@ -6,6 +6,7 @@ toolchain go1.23.2
 
 require (
 	github.com/fatih/color v1.16.0
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/gopxl/beep v1.4.1
 	github.com/mattn/go-runewidth v0.0.16
 	golang.org/x/sys v0.30.0
