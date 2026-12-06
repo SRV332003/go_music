@@ -4,9 +4,10 @@ This project targets building of a commandline music player that is able to down
 
 ## Dependencies
 The project relies on the following dependencies:
-- [`ffmpeg`](https://ffmpeg.org/download.html): This is required to download the songs from youtube. You can download it from the link provided.
+- [`yt-dlp`](https://github.com/yt-dlp/yt-dlp#installation): Used to search YouTube and download songs (e.g. `brew install yt-dlp`, `pip install yt-dlp`, or the standalone binary). Keep it updated (`yt-dlp -U` or your package manager), since YouTube changes often break older versions.
+- [`ffmpeg`](https://ffmpeg.org/download.html): Used by `yt-dlp` to convert the downloaded audio to mp3. You can download it from the link provided.
 
-Above dependencies are required to be installed in the system to run the project.
+Above dependencies are required to be installed in the system to run the project. The Homebrew formula installs them automatically, and the Windows MSI installer bundles them. The bundled copies are third-party software under their own licenses (yt-dlp: GPLv3+, FFmpeg: LGPLv3). See `deps\licenses\THIRD_PARTY_NOTICES.txt` in the install folder. Their source code is attached to each GitHub release.
 
 ## Install and Use
 ### Using `go` command

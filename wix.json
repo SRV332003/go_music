@@ -6,9 +6,12 @@
   "files": {
     "guid": "85138470-b017-4b17-9fb2-6eaca51a9f69",
     "items": [
-      "dist/msi.exe"
+      "dist/go_music.exe"
     ]
   },
+  "directories": [
+    "deps"
+  ],
   "env": {
     "guid": "474237e0-f254-4483-bc35-7100984bfdef",
     "vars": [
@@ -19,18 +22,26 @@
         "system": "no",
         "action": "set",
         "part": "last"
+      },
+      {
+        "name": "PATH",
+        "value": "[INSTALLDIR]deps",
+        "permanent": "no",
+        "system": "no",
+        "action": "set",
+        "part": "last"
       }
     ]
   },
   "shortcuts": {
-    "guid": "",
+    "guid": "8093bbdb-1f89-4be7-84b2-8d4bc9df50d9",
     "items": [
       {
         "name": "Go Music",
         "description": "A perfect music companion for you and your Terminal.🔥🔥",
         "target": "[INSTALLDIR]\\go_music.exe",
         "wdir": "INSTALLDIR",
-        "icon":"icon.ico"
+        "icon": "icon.ico"
       }
     ]
   },

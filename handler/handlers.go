@@ -6,6 +6,7 @@ import (
 	"github.com/SRV332003/go_music/player"
 	"os"
 	"os/exec"
+	"runtime"
 
 	"github.com/eiannone/keyboard"
 
@@ -127,9 +128,12 @@ cd <full-directory-path> --> changes the music directory and reloads the files
 ~ <youtube-song-link>    --> download the audio of the link in music directory and play
 skip <second>            --> skip the current song by given seconds (default = 10sec)
 ls                       --> shows all songs in music directory with ids
-play <id>                --> play the song with given id
-
-Press any key to continue...`)
+play <id>                --> play the song with given id`)
+	if runtime.GOOS == "windows" {
+		fmt.Print("\n\nThis software uses libraries from the FFmpeg project under the LGPLv3, and yt-dlp (GPLv3+).\n" +
+			"Licenses and source locations: <install dir>\\deps\\licenses\\THIRD_PARTY_NOTICES.txt")
+	}
+	fmt.Print("\n\nPress any key to continue...")
 	keyboard.GetSingleKey()
 	ClearScr()
 }

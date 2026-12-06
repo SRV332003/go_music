@@ -5,3 +5,5 @@ dist/
 *.env
 .goreleaser.yaml
 test.go
+deps/
+deps.tmp/
