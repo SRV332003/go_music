@@ -1,0 +1,48 @@
+Third-party software bundled with the Go Music Windows installer
+================================================================
+
+Go Music itself is open source under the MIT License:
+https://github.com/SRV332003/go_music
+
+The installer also places the following unmodified third-party programs in
+the "deps" folder of the installation directory. Go Music runs them as
+separate programs and does not link them into go_music.exe, so they are
+distributed together with Go Music as an aggregate. Each one stays under its
+own license, and the license texts are in this folder.
+
+WHERE TO GET THE SOURCE CODE
+  The complete corresponding source code for the exact versions below is
+  published as assets of the same GitHub release that this installer was
+  downloaded from:
+      https://github.com/SRV332003/go_music/releases
+  The files are named yt-dlp-*-source.tar.gz, FFmpeg-*-source.tar.gz and
+  FFmpeg-Builds-*-scripts.tar.gz, together with a SHA256SUMS file.
+  If a file is missing, open an issue at
+  https://github.com/SRV332003/go_music/issues and it will be provided.
+
+yt-dlp @YTDLP_VERSION@ (yt-dlp.exe)
+  Project:  https://github.com/yt-dlp/yt-dlp
+  Binary:   official release file yt-dlp.exe from
+            https://github.com/yt-dlp/yt-dlp/releases/tag/@YTDLP_VERSION@
+            (checksum verified against the release's SHA2-256SUMS)
+  License:  yt-dlp's own code is released under the Unlicense
+            (yt-dlp-LICENSE.txt). The standalone yt-dlp.exe also contains
+            third-party components, including GPLv3+ code (GNU Readline), so
+            the combined executable is distributed under the GNU GPL v3 or
+            later (GPL-3.0.txt). The licenses of all bundled components are
+            in yt-dlp-THIRD_PARTY_LICENSES.txt.
+
+FFmpeg (ffmpeg.exe, ffprobe.exe and the av*.dll / sw*.dll libraries)
+  This software uses code of FFmpeg (https://ffmpeg.org) licensed under the
+  GNU LGPL v3 (FFmpeg-LGPL-3.0.txt). The LGPL v3 adds permissions to the
+  GNU GPL v3, whose text is in GPL-3.0.txt.
+  Binary:   BtbN FFmpeg-Builds, LGPL shared build (no GPL-only or non-free
+            parts), release @FFMPEG_BUILD_TAG@, file
+            @FFMPEG_ZIP@
+            (checksum verified against the release's checksums.sha256)
+  Source:   FFmpeg at commit @FFMPEG_COMMIT@
+            Build scripts, configure options and the pinned versions of the
+            libraries compiled into these DLLs:
+            https://github.com/BtbN/FFmpeg-Builds/tree/@FFMPEG_BUILD_TAG@
+  The DLLs are unmodified and keep their original names. FFmpeg is a
+  trademark of Fabrice Bellard, originator of the FFmpeg project.

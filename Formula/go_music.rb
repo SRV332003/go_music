@@ -9,6 +9,7 @@ class GoMusic < Formula
   license "MIT"
 
   depends_on "ffmpeg" if OS.mac?
+  depends_on "yt-dlp" if OS.mac?
   depends_on :macos
 
   on_arm do

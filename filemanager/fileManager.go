@@ -82,11 +82,7 @@ func init() {
 		if !info.IsDir() && filepath.Ext(path) == ".mp3" {
 
 			mutex.Lock()
-			song := Song{}
-			song.ID = len(files)
-			song.Name = strings.ReplaceAll(info.Name(), "00 - ", "")
-			song.Name = strings.TrimSpace(song.Name)
-			song.Path = path
+			song := Song{ID: len(files), Name: songName(path), Path: path}
 
 			fmt.Println(song)
 			files = append(files, song)
@@ -126,17 +122,20 @@ func GetSongByID(id int) Song {
 	if id < len(files) && id > -1 {
 		return files[id]
 	}
-	return files[0]
+	return Song{}
 }
 
-func AddSong(name string, path string) Song {
-	var s Song
+// songName is the display name for a song file in the library.
+func songName(path string) string {
+	return strings.TrimSpace(strings.ReplaceAll(filepath.Base(path), "00 - ", ""))
+}
+
+// AddSong appends the song file at path to the library.
+func AddSong(path string) Song {
 	mutex.Lock()
-	s.ID = len(files)
-	s.Name = name
-	s.Path = path
+	defer mutex.Unlock()
+	s := Song{ID: len(files), Name: songName(path), Path: path}
 	files = append(files, s)
-	mutex.Unlock()
 	return s
 }
 
@@ -197,11 +196,7 @@ func refreshList() {
 
 		if !info.IsDir() && filepath.Ext(path) == ".mp3" {
 
-			song := Song{}
-			song.ID = len(files)
-			song.Name = strings.ReplaceAll(info.Name(), "00 - ", "")
-			song.Name = strings.TrimSpace(song.Name)
-			song.Path = path
+			song := Song{ID: len(files), Name: songName(path), Path: path}
 
 			fmt.Println(song)
 			files = append(files, song)
