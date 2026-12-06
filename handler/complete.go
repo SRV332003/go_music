@@ -1,0 +1,232 @@
+package handler
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/SRV332003/go_music/filemanager"
+	"github.com/SRV332003/go_music/recom"
+	"github.com/SRV332003/go_music/tui"
+)
+
+const (
+	maxSongRows = 20 // the UI shows 7 at a time
+	maxDirRows  = 30
+)
+
+var nextModes = []struct{ name, desc string }{
+	{"mix", "habits or random, 50/50"},
+	{"gsp", "from your listening habits"},
+	{"random", "any song from the library"},
+}
+
+// complete gives the rows under the input box for what is typed.
+func complete(input string) ([]tui.Row, string) {
+	switch {
+	case input == "":
+		return nil, ""
+	case strings.HasPrefix(input, "/"):
+		return completeCommand(input[1:])
+	case isLink(strings.TrimSpace(input)):
+		link := strings.TrimSpace(input)
+		return []tui.Row{{Name: "Download and play", Desc: link, Line: input, Run: "/download " + link, Echo: "download: " + link}}, ""
+	}
+	return completeSearch(input)
+}
+
+// completeSearch: songs of the library, then a row that searches YouTube.
+func completeSearch(q string) ([]tui.Row, string) {
+	var rows []tui.Row
+	for _, s := range filemanager.Matches(q, maxSongRows) {
+		t := filemanager.Title(s.Name)
+		rows = append(rows, tui.Row{
+			Name: t, Meta: fmt.Sprintf("library  #%d", s.ID+1), Line: t,
+			Run: "/play " + strconv.Itoa(s.ID+1), Echo: "play " + t,
+		})
+	}
+	query := strings.TrimSpace(q)
+	rows = append(rows, tui.Row{
+		Name: fmt.Sprintf("Search YouTube for “%s”", query), Meta: "↵", Red: true,
+		Line: q, Run: "/yt " + query, Echo: "search YouTube: " + query,
+	})
+	return rows, ""
+}
+
+func completeCommand(s string) ([]tui.Row, string) {
+	name, arg, hasArg := strings.Cut(s, " ")
+	if !hasArg {
+		var rows []tui.Row
+		for _, c := range commands {
+			if c.hidden || !strings.HasPrefix(c.name, strings.ToLower(name)) {
+				continue
+			}
+			// Tab leaves a space after a command that takes arguments, so
+			// their suggestions show; Enter runs it as is (or completes it
+			// when it needs one).
+			r := tui.Row{Name: "/" + c.name, Desc: c.desc, Meta: c.args, Line: "/" + c.name, Run: "/" + c.name, NeedsMore: c.needsArg}
+			if c.args != "" {
+				r.Line += " "
+			}
+			rows = append(rows, r)
+		}
+		if len(rows) == 0 {
+			return nil, fmt.Sprintf("unknown command /%s · type / to see them all", name)
+		}
+		return rows, ""
+	}
+
+	c, ok := findCommand(name)
+	if !ok {
+		return nil, fmt.Sprintf("unknown command /%s · type / to see them all", name)
+	}
+	head := "/" + name + " "
+	arg = strings.TrimLeft(arg, " ")
+	switch c.name {
+	case "play":
+		return completePlay(head, arg)
+	case "mode":
+		cur := string(recom.CurrentMode())
+		var rows []tui.Row
+		for _, m := range nextModes {
+			if strings.HasPrefix(m.name, strings.ToLower(arg)) {
+				r := tui.Row{Name: m.name, Desc: m.desc, Line: head + m.name}
+				if m.name == cur {
+					r.Meta = "current"
+				}
+				rows = append(rows, r)
+			}
+		}
+		return rows, "/mode alone shows what was learned"
+	case "view":
+		cur := viewFull
+		if tui.IsPhone() {
+			cur = viewPhone
+		}
+		var rows []tui.Row
+		for _, v := range []struct{ name, desc string }{{viewFull, "80% of the terminal's width"}, {viewPhone, "a phone-sized column in the middle"}} {
+			if strings.HasPrefix(v.name, strings.ToLower(arg)) {
+				r := tui.Row{Name: v.name, Desc: v.desc, Line: head + v.name}
+				if v.name == cur {
+					r.Meta = "current"
+				}
+				rows = append(rows, r)
+			}
+		}
+		return rows, ""
+	case "logs":
+		var rows []tui.Row
+		cur := map[bool]string{true: "on", false: "off"}[tui.LogsShown()]
+		for _, v := range []struct{ name, desc string }{{"on", "show raw logs beside the player"}, {"off", "hide the logs box"}} {
+			if strings.HasPrefix(v.name, strings.ToLower(arg)) {
+				r := tui.Row{Name: v.name, Desc: v.desc, Line: head + v.name}
+				if v.name == cur {
+					r.Meta = "current"
+				}
+				rows = append(rows, r)
+			}
+		}
+		return rows, ""
+	case "alias":
+		if arg != "" && strings.HasPrefix("remove", arg) {
+			return []tui.Row{{Name: "remove", Desc: "delete the custom command name", Line: head + "remove"}}, ""
+		}
+		return nil, "/alias <name> sets it · /alias remove deletes it · /alias alone shows it"
+	case "cd":
+		return completeDir(head, arg)
+	case "skip":
+		return nil, "seconds to seek, negative goes back (default 10)"
+	case "download":
+		return nil, "paste a YouTube link"
+	case "yt":
+		return nil, "what to search for on YouTube"
+	}
+	return nil, c.desc
+}
+
+// completePlay names the song an id stands for, or lists songs whose name
+// holds the typed words.
+func completePlay(head, arg string) ([]tui.Row, string) {
+	n := filemanager.LenFiles()
+	if arg == "" {
+		if n == 0 {
+			return nil, "no songs in " + filemanager.MusicDir
+		}
+		return nil, fmt.Sprintf("a song id (1-%d, see /ls) or part of its name", n)
+	}
+	if id, err := strconv.Atoi(arg); err == nil {
+		if s := filemanager.GetSongByID(id - 1); s.Path != "" {
+			t := filemanager.Title(s.Name)
+			return []tui.Row{{Name: t, Meta: fmt.Sprintf("#%d", id), Line: head + arg, Echo: "play " + t}}, ""
+		}
+		return nil, fmt.Sprintf("no song %d (ids are 1-%d)", id, n)
+	}
+	var rows []tui.Row
+	for _, s := range filemanager.Matches(arg, maxSongRows) {
+		t := filemanager.Title(s.Name)
+		rows = append(rows, tui.Row{Name: t, Meta: fmt.Sprintf("#%d", s.ID+1), Line: head + strconv.Itoa(s.ID+1), Echo: "play " + t})
+	}
+	if len(rows) == 0 {
+		return nil, "no song matches"
+	}
+	return rows, ""
+}
+
+// completeDir lists the folders that complete the path being typed,
+// resolving it the way filemanager.SetMusicDir does.
+func completeDir(head, arg string) ([]tui.Row, string) {
+	hint := "the folder with your songs (~, relative paths and spaces work)"
+	var rows []tui.Row
+	if arg != "" && strings.HasPrefix("default", arg) {
+		rows = append(rows, tui.Row{Name: "default", Desc: "~/Music", Line: head + "default"})
+	}
+	seps := "/"
+	if runtime.GOOS == "windows" {
+		seps = `/\`
+	}
+	cut := strings.LastIndexAny(arg, seps) + 1
+	dirText, base := arg[:cut], arg[cut:]
+	if arg == "~" {
+		dirText, base = "~"+string(os.PathSeparator), ""
+	}
+	dir := dirText
+	if dir == "~" || strings.HasPrefix(dir, "~/") || strings.HasPrefix(dir, `~\`) {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, dir[1:])
+	}
+	if dir == "" {
+		dir = "."
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return rows, hint
+	}
+	var names []string
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") && !strings.HasPrefix(base, ".") {
+			continue
+		}
+		if !strings.HasPrefix(strings.ToLower(name), strings.ToLower(base)) {
+			continue
+		}
+		isDir := e.IsDir()
+		if e.Type()&os.ModeSymlink != 0 {
+			if fi, err := os.Stat(filepath.Join(dir, name)); err == nil {
+				isDir = fi.IsDir()
+			}
+		}
+		if isDir {
+			names = append(names, name)
+		}
+	}
+	sort.Slice(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
+	for _, name := range names[:min(len(names), maxDirRows)] {
+		rows = append(rows, tui.Row{Name: name + string(os.PathSeparator), Line: head + dirText + name + string(os.PathSeparator)})
+	}
+	return rows, hint
+}

@@ -1,61 +1,58 @@
 package filemanager
 
 import (
-	"fmt"
+	"sort"
 	"strings"
-
-	"github.com/ktr0731/go-fuzzyfinder"
 )
 
-func Search(s string) []Song {
+// Matches returns up to limit songs whose name holds every word of q (case
+// ignored), best first: names that start with q, then names that hold q as
+// typed, then the rest; shorter names first within each. It is used for the
+// hints shown while typing, so it only reads names.
+func Matches(q string, limit int) []Song {
+	q = strings.ToLower(strings.TrimSpace(q))
+	words := strings.Fields(q)
+	if len(words) == 0 || limit <= 0 {
+		return nil
+	}
+	mutex.Lock()
+	defer mutex.Unlock()
 
-	mp := make(map[Song]int)
-
+	type hit struct {
+		song Song
+		rank int
+		n    int // name length
+	}
+	var hits []hit
 	for _, song := range files {
-
-		n := strings.Count(strings.ToLower(song.Name), strings.ToLower(s))
-
-		// fmt.Println(n, song.id, song.name, s)
-		mp[song] = n
-	}
-
-	f := make([]Song, len(files))
-	copy(f, files)
-
-	for i := 0; i < min(10, len(f)); i++ {
-		for j := range f {
-			if j == 0 {
-				continue
-			}
-			if mp[f[j]] < mp[f[j-1]] {
-				temp := f[j]
-				f[j] = f[j-1]
-				f[j-1] = temp
+		name := strings.ToLower(song.Name)
+		ok := true
+		for _, w := range words {
+			if !strings.Contains(name, w) {
+				ok = false
+				break
 			}
 		}
-	}
-
-	var ans []Song
-	for i := max(0, len(f)-10); i < len(f); i++ {
-		if mp[f[i]] > 0 {
-			ans = append(ans, f[i])
+		if !ok {
+			continue
 		}
-
+		rank := 2
+		if strings.HasPrefix(name, q) {
+			rank = 0
+		} else if strings.Contains(name, q) {
+			rank = 1
+		}
+		hits = append(hits, hit{song, rank, len(name)})
 	}
-
-	return ans
-}
-
-func AdvSearch() (Song, error) {
-
-	idx, err := fuzzyfinder.Find(files, func(i int) string {
-		return fmt.Sprintf("%s", files[i].Name)
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].rank != hits[j].rank {
+			return hits[i].rank < hits[j].rank
+		}
+		return hits[i].n < hits[j].n
 	})
-
-	if err != nil {
-		return Song{}, err
+	out := make([]Song, 0, min(limit, len(hits)))
+	for _, h := range hits[:min(limit, len(hits))] {
+		out = append(out, h.song)
 	}
-
-	return files[idx], nil
-
+	return out
 }
