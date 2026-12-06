@@ -483,3 +483,10 @@ func MarkPlayed(path string, t time.Time) {
 		changed()
 	}
 }
+
+// Songs is a copy of the library.
+func Songs() []Song {
+	mutex.Lock()
+	defer mutex.Unlock()
+	return append([]Song(nil), files...)
+}

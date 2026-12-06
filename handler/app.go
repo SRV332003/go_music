@@ -19,17 +19,21 @@ import (
 // Run runs the terminal UI until the player exits.
 func Run(version string) {
 	startMediaKeys()
-
+	loadLook()
+	mouseOn = loadSetting("mouse", "on") == "on"
 	k := func(key, what string) string { return key + tui.Dim.Sprint(" "+what+"   ") }
 	tui.Run(tui.Config{
+		Panel:    panel,
+		Click:    onClick,
+		Mouse:    mouseOn,
 		Complete: complete,
 		Status:   status,
 		Submit:   Submit,
 		Key:      onKey,
 		Quit:     Quit,
 		Prompt:   "Search songs, paste a YouTube link, or type / for commands",
-		Hint:     k("space", "pause") + k("←/→", "seek") + k("↑/↓", "volume") + k("/", "commands") + k("ctrl+c", "quit"),
-		Title:    cmdname.Name(),
+		Hint:     k("space", "pause") + k("←/→", "seek") + k("↑/↓", "volume") + k("/ls", "library") + k("/", "commands") + k("ctrl+c", "quit"),
+		Title:    "", // no name on the border
 		Width:    loadWidth(),
 		Logs:     loadSetting("logs", "on") == "on",
 		Banner: []string{
@@ -195,6 +199,7 @@ func status(w int) string {
 // (never the other way around); the volume/loop/mode tags only show when
 // the title still gets a fair share of the line.
 func statusLine(st player.State, mode string, w int) string {
+	bar.statusW = 0
 	if st.Title == "" {
 		return tui.Dim.Sprint("■ ") + tui.Muted.Sprint("Nothing playing") + tui.Dim.Sprint("   type a song name, or / for commands")
 	}
@@ -243,6 +248,7 @@ func statusLine(st player.State, mode string, w int) string {
 		}
 		left := icon + style.Sprint(tui.Truncate(st.Title, room)) + "  "
 		if l.bar > 0 {
+			bar.statusX0, bar.statusW = tui.Width(left), l.bar
 			left += tui.Bar(frac, l.bar) + "  "
 		}
 		left += times

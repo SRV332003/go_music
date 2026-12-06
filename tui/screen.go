@@ -86,7 +86,12 @@ func tail(lines []string, w, n, scroll int) (rows []string, used int, more bool)
 	var rev []string // rows, newest first
 	i := len(lines) - 1
 	for ; i >= 0 && len(rev) < n+scroll+1; i-- {
-		parts := Wrap(expandTabs(lines[i]), w)
+		var parts []string
+		if strings.Contains(lines[i], Sep) {
+			parts = []string{splitRow(lines[i], w)}
+		} else {
+			parts = Wrap(expandTabs(lines[i]), w)
+		}
 		for j := len(parts) - 1; j >= 0; j-- {
 			rev = append(rev, parts[j])
 		}
@@ -104,6 +109,20 @@ func tail(lines []string, w, n, scroll int) (rows []string, used int, more bool)
 		rows = append(rows, "")
 	}
 	return rows, scroll, more
+}
+
+// splitRow lays out a line holding Sep in one row of w columns: the part
+// before Sep on the left (cut short when needed), the part after it at the
+// right edge (dropped when there is no room for both).
+func splitRow(line string, w int) string {
+	left, right, _ := strings.Cut(line, Sep)
+	right = strings.ReplaceAll(right, Sep, " ")
+	rw := Width(right)
+	if rw == 0 || rw+12 > w {
+		return Truncate(left, w)
+	}
+	left = Truncate(left, w-rw-2)
+	return left + strings.Repeat(" ", w-Width(left)-rw) + right
 }
 
 // border is a box's top or bottom line, with a title on the left and a
@@ -148,24 +167,32 @@ func (u *ui) redrawLocked() {
 	cw := g.mainW - 4
 	inner := g.h - 2
 
-	// The main box: output, a blank line, then the status, input and list,
-	// which frame fits into the box (the input box always shows).
+	// The main box: the panel, output, a blank line, then the status, input
+	// and list, which frame fits into the box (the input box always shows).
 	bottom, cursorLine, col := u.frame(cw, inner)
 	blank := 0 // a blank row between the output and the status line
 	if inner > len(bottom) {
 		blank = 1
 	}
-	hist := inner - len(bottom) - blank
+	var panel []string
+	if u.browse == nil && len(u.panel) > 0 {
+		// The panel was made for the room at the last tick; the list may
+		// have grown since, so it gives way (top rows kept).
+		room := inner - len(bottom) - blank - minHist - 1
+		if room >= 3 {
+			panel = u.panel[:min(len(u.panel), room)]
+		}
+	}
+	panelRows := 0
+	if len(panel) > 0 {
+		panelRows = len(panel) + 1 // and a blank row under it
+	}
+	hist := inner - len(bottom) - blank - panelRows
 	u.histRows = hist
-	out, used, more := tail(u.out, cw, hist, u.scroll)
-	u.scroll = used
 	main := make([]string, 0, g.h)
 	note := ""
-	if u.scroll > 0 {
-		note = Muted.Sprintf("↓ %d newer · pgdn", u.scroll)
-	} else if more {
-		note = Dim.Sprint("pgup ↑")
-	}
+	h := hitMap{mainX0: g.x + 2, mainX1: g.x + 2 + cw, statusY: -1}
+
 	widthNote := "" // while the width changes or is previewed
 	if u.previewPct != 0 || !u.widthNoteUntil.IsZero() {
 		widthNote = Muted.Sprintf("width %d%%", u.shownWidth())
@@ -174,14 +201,46 @@ func (u *ui) redrawLocked() {
 		} else if u.shownWidth() == widthFloor(sz.w) && u.shownWidth() > MinWidth {
 			widthNote += Muted.Sprint(" (min)")
 		}
+	} else if u.logAlert && !u.showLogs {
+		widthNote = Red.Sprint("●") + Muted.Sprint(" logs · /logs")
 	}
-	main = append(main, border("", "", g.mainW, true, AccentB.Sprint(u.cfg.Title), widthNote))
-	for _, l := range out {
-		main = append(main, boxRow(l, g.mainW))
+	title := ""
+	if u.cfg.Title != "" {
+		title = AccentB.Sprint(u.cfg.Title)
+	}
+	main = append(main, border("", "", g.mainW, true, title, widthNote))
+	if len(panel) > 0 {
+		h.panelY0, h.panelN = g.y+1, len(panel)
+		for _, l := range panel {
+			main = append(main, boxRow(l, g.mainW))
+		}
+		main = append(main, boxRow("", g.mainW))
+	}
+	if b := u.browse; b != nil {
+		rows, y0 := u.browseRows(b, cw, hist)
+		h.browseY0, h.browseN, h.browseTop = g.y+1+panelRows+y0, b.limit, b.top
+		for _, l := range rows {
+			main = append(main, boxRow(l, g.mainW))
+		}
+	} else {
+		out, used, more := tail(u.out, cw, hist, u.scroll)
+		u.scroll = used
+		if u.scroll > 0 {
+			note = Muted.Sprintf("↓ %d newer · pgdn", u.scroll)
+		} else if more {
+			note = Dim.Sprint("pgup ↑")
+		}
+		for _, l := range out {
+			main = append(main, boxRow(l, g.mainW))
+		}
+	}
+	if u.flash != "" {
+		note = Accent.Sprint(u.flash)
 	}
 	if blank == 1 {
 		main = append(main, boxRow("", g.mainW))
 	}
+	bottomY := len(main) // index of the first bottom line in main
 	for _, l := range bottom {
 		main = append(main, boxRow(l, g.mainW))
 	}
@@ -189,6 +248,19 @@ func (u *ui) redrawLocked() {
 		main = append(main, boxRow("", g.mainW))
 	}
 	main = append(main, border("", "", g.mainW, false, "", note))
+	if u.statusAt >= 0 {
+		h.statusY = g.y + bottomY + u.statusAt
+	}
+	if u.listN > 0 {
+		h.listY0, h.listN, h.listTop = g.y+bottomY+u.listAt, u.listN, u.listTop
+	}
+
+	// The song's color in place of the accent (not in the logs box).
+	if r := tinter(); r != nil {
+		for i := range main {
+			main[i] = r.Replace(main[i])
+		}
+	}
 
 	// The logs box.
 	var logs []string
@@ -201,13 +273,18 @@ func (u *ui) redrawLocked() {
 			lnote = Muted.Sprintf("↓ %d newer", u.logScroll)
 		} else if lmore {
 			lnote = Dim.Sprint("alt+pgup ↑")
+			if u.mouse {
+				lnote = Dim.Sprint("scroll ↑")
+			}
 		}
 		logs = append(logs, border("", "", g.logsW, true, Muted.Sprint("logs"), ""))
 		for _, l := range rows {
-			logs = append(logs, boxRow(Dim.Sprint(stripANSI(l)), g.logsW))
+			logs = append(logs, boxRow(l, g.logsW))
 		}
 		logs = append(logs, border("", "", g.logsW, false, "", lnote))
+		h.logsX0, h.logsX1 = g.x+g.mainW+1, g.x+g.mainW+1+g.logsW
 	}
+	u.hit = h
 
 	// The screen's rows, then only the ones that changed go out.
 	screen := make([]string, sz.h)
@@ -221,8 +298,44 @@ func (u *ui) redrawLocked() {
 		}
 	}
 	// The cursor, in the input box.
-	cy := g.y + 1 + hist + blank + cursorLine
+	cy := g.y + bottomY + cursorLine
 	u.present(sz, screen, cursor{y: cy, x: g.x + 2 + col, show: true})
+}
+
+// browseRows draws the browser in n rows of w columns: a header, then the
+// rows around the selection. It returns the lines and the index of the
+// first list row among them.
+func (u *ui) browseRows(b *browser, w, n int) ([]string, int) {
+	var lines []string
+	k := max(0, n-2) // the header and a blank row
+	if n >= 1 {
+		count := Muted.Sprintf("  %d", len(b.rows))
+		lines = append(lines, Truncate(AccentB.Sprint(b.cfg.Title)+count, w))
+	}
+	if n >= 2 {
+		lines = append(lines, "")
+	}
+	if len(b.rows) == 0 {
+		if k > 0 {
+			lines = append(lines, Muted.Sprint("  nothing matches"))
+		}
+		b.limit = 0
+	} else {
+		k = min(k, len(b.rows))
+		if b.sel < b.top {
+			b.top = b.sel
+		}
+		if b.sel >= b.top+k {
+			b.top = b.sel - k + 1
+		}
+		b.top = max(0, min(b.top, len(b.rows)-k))
+		b.limit = k
+		lines = append(lines, drawRows(b.rows[b.top:b.top+k], b.sel-b.top, w)...)
+	}
+	for len(lines) < n {
+		lines = append(lines, "")
+	}
+	return lines[:n], min(2, n)
 }
 
 // cursor is where the terminal's cursor goes (0-based), and whether it shows.

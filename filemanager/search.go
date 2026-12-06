@@ -42,7 +42,7 @@ func Matches(q string, limit int) []Song {
 		} else if strings.Contains(name, q) {
 			rank = 1
 		}
-		hits = append(hits, hit{song, rank, len(name)})
+		hits = append(hits, hit{song, rank, len(song.Name)})
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
 		if hits[i].rank != hits[j].rank {
