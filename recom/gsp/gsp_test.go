@@ -2,6 +2,7 @@ package gsp
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func chains(phase int) [][]string {
 func (h *history) play(s, src string, skipped bool) {
 	sec, by := 200.0, Finished
 	if skipped {
-		sec, by = 10, Next
+		sec, by = 20, Next // a skip, but heard long enough to be recorded
 	}
 	end := h.now.Add(time.Duration(sec) * time.Second)
 	h.events = append(h.events, Event{Start: h.now, End: end, Path: s, Source: src,
@@ -387,4 +388,86 @@ func TestRandomPlaysDoNotHidePhases(t *testing.T) {
 		}
 	}
 	t.Logf("with half the plays random: %d phases", len(m.Phases))
+}
+
+func TestShortPlaysAreIgnored(t *testing.T) {
+	h := newHistory(1)
+	h.play("a", User, false)
+	h.events = append(h.events, Event{Start: h.now, End: h.now.Add(10 * time.Second), Path: "b",
+		Source: Auto, Length: 200, At: 10, Listened: 10, EndedBy: Next}) // flicked past
+	h.now = h.now.Add(15 * time.Second)
+	h.play("c", Auto, false)
+	s := Sessions(h.events)
+	if len(s) != 1 || strings.Join(s[0].Songs, ",") != "a,c" || len(s[0].Skips) != 0 {
+		t.Errorf("sessions = %+v, want one session a,c with no skips", s)
+	}
+	if (Event{Listened: MinPlaySeconds}).Counted() {
+		t.Errorf("a play of exactly %ds counted; it must be more", MinPlaySeconds)
+	}
+}
+
+func TestEventWeight(t *testing.T) {
+	for _, c := range []struct {
+		e    Event
+		want float64
+	}{
+		{Event{Length: 200, Listened: 200}, 1},
+		{Event{Length: 200, Listened: 50}, 50.0 / 180}, // 50/180 beats the ratio 0.25
+		{Event{Length: 600, Listened: 180}, 1},         // long song: FullListenSeconds is enough
+		{Event{Length: 200, Listened: 16}, MinWeight},  // 16/180 is under the floor
+		{Event{Length: 120, Listened: 90}, 0.75},       // ratio beats 90/180
+		{Event{Length: 200, Listened: 20, Loops: 1}, 1},
+	} {
+		if got := c.e.Weight(); math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("Weight(%+v) = %v, want %v", c.e, got, c.want)
+		}
+	}
+}
+
+// Two continuations of a song are equally frequent, but one is always heard
+// through and the other left early: the heard one must be picked more.
+func TestDurationRanksPatterns(t *testing.T) {
+	h := newHistory(1)
+	add := func(s string, heard float64) {
+		end := h.now.Add(time.Duration(heard) * time.Second)
+		h.events = append(h.events, Event{Start: h.now, End: end, Path: s, Source: User,
+			Length: 200, At: heard, Listened: heard, EndedBy: Finished})
+		h.now = end.Add(5 * time.Second)
+	}
+	for i := 0; i < 6; i++ {
+		add("x", 200)
+		add("full", 200)
+		h.endSession()
+		add("x", 200)
+		add("brief", 40)
+		h.endSession()
+	}
+	m := Build(h.events)
+	rng := rand.New(rand.NewSource(3))
+	n := map[string]int{}
+	for i := 0; i < 2000; i++ {
+		next, why := m.Predict([]string{"x"}, func(s string) bool { return s == "x" }, rng)
+		if !why.Pattern {
+			t.Fatalf("picked %q without a pattern", next)
+		}
+		n[next]++
+	}
+	t.Logf("after x: full %d, brief %d", n["full"], n["brief"])
+	if n["full"] < 3*n["brief"] {
+		t.Errorf("heard-through song not preferred enough: full %d, brief %d", n["full"], n["brief"])
+	}
+}
+
+func TestMineWeightedSupport(t *testing.T) {
+	seqs := [][]string{{"a", "b"}, {"a", "b"}}
+	w := [][]float64{{1, 1}, {1, 0.2}}
+	for _, p := range MineWeighted(seqs, w, 2, 2, 1) {
+		if strings.Join(p.Items, ",") == "a,b" {
+			if p.Support != 2 || math.Abs(p.Weight-1.2) > 1e-9 {
+				t.Errorf("a,b: support %d weight %v, want 2 and 1.2", p.Support, p.Weight)
+			}
+			return
+		}
+	}
+	t.Error("a,b not mined")
 }

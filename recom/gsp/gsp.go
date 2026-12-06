@@ -86,6 +86,20 @@ const (
 // much is a skip.
 const SkipSeconds = 30
 
+// MinPlaySeconds: a play must be heard for more than this to count at all.
+// Shorter ones (a quick flick past a song) are not saved to the history,
+// and any already in it are ignored.
+const MinPlaySeconds = 15
+
+// FullListenSeconds: hearing this much of a song gives a play its full
+// weight even if the song is longer, so long songs are not penalized for
+// their length (see Event.Weight).
+const FullListenSeconds = 180
+
+// MinWeight is the least weight a kept play has, so a song picked and soon
+// left still counts a little.
+const MinWeight = 0.1
+
 // Event is one play, as stored in the history file: the facts only, so the
 // rules that read them (Skipped, Kept) can change without touching history.
 type Event struct {
@@ -109,6 +123,21 @@ func (e Event) Ratio() float64 {
 	return min(1, e.Listened/e.Length)
 }
 
+// Counted reports whether the play was heard long enough (more than
+// MinPlaySeconds) to be saved and learned from.
+func (e Event) Counted() bool { return e.Listened > MinPlaySeconds }
+
+// Weight is how strongly the play says the user wanted the song, from how
+// long it was heard: the share of the song heard, or of FullListenSeconds
+// if that is more, between MinWeight and 1. A song that started over
+// (loop on) weighs 1.
+func (e Event) Weight() float64 {
+	if e.Loops > 0 {
+		return 1
+	}
+	return max(MinWeight, min(1, max(e.Ratio(), e.Listened/FullListenSeconds)))
+}
+
 // Skipped reports whether the user left the song early.
 func (e Event) Skipped() bool {
 	return (e.EndedBy == Next || e.EndedBy == Picked) && e.Loops == 0 && e.Listened < SkipSeconds
@@ -128,20 +157,26 @@ func (e Event) Chosen() bool { return e.Via != ViaRandom }
 
 // Session is a run of plays with no long pause.
 type Session struct {
-	Songs  []string    // kept songs, in order
-	Chosen []string    // the kept songs that were Chosen: they decide the phase
-	Skips  [][2]string // (song before, skipped song) pairs
-	Start  time.Time
-	End    time.Time
+	Songs   []string    // kept songs, in order
+	Weights []float64   // Weight of each of Songs
+	Chosen  []string    // the kept songs that were Chosen: they decide the phase
+	ChosenW []float64   // Weight of each of Chosen
+	Skips   [][2]string // (song before, skipped song) pairs
+	Start   time.Time
+	End     time.Time
 }
 
-// Sessions splits events (in the order played) into sessions. Plays that
-// were not kept are left out of the songs; skips are kept as pairs so the
-// model can learn what not to play after a song.
+// Sessions splits events (in the order played) into sessions. Plays not
+// Counted are ignored. Plays that were not kept are left out of the songs;
+// skips are kept as pairs so the model can learn what not to play after a
+// song.
 func Sessions(events []Event) []Session {
 	var out []Session
 	var cur *Session
 	for _, e := range events {
+		if !e.Counted() {
+			continue
+		}
 		if cur == nil || e.Start.Sub(cur.End) > SessionGap {
 			out = append(out, Session{Start: e.Start, End: e.End})
 			cur = &out[len(out)-1]
@@ -151,11 +186,20 @@ func Sessions(events []Event) []Session {
 		}
 		switch {
 		case e.Kept():
-			// A song repeated straight away (loop) says nothing new.
+			// A song repeated straight away (loop) says nothing new,
+			// except that it was wanted: it keeps the larger weight.
+			w := e.Weight()
 			if n := len(cur.Songs); n == 0 || cur.Songs[n-1] != e.Path {
 				cur.Songs = append(cur.Songs, e.Path)
+				cur.Weights = append(cur.Weights, w)
 				if e.Chosen() {
 					cur.Chosen = append(cur.Chosen, e.Path)
+					cur.ChosenW = append(cur.ChosenW, w)
+				}
+			} else {
+				cur.Weights[n-1] = max(cur.Weights[n-1], w)
+				if c := len(cur.Chosen); c > 0 && cur.Chosen[c-1] == e.Path {
+					cur.ChosenW[c-1] = max(cur.ChosenW[c-1], w)
 				}
 			}
 		case e.Skipped() && len(cur.Songs) > 0:
@@ -166,9 +210,14 @@ func Sessions(events []Event) []Session {
 }
 
 // Pattern is a frequent sequence and the number of sessions it occurs in.
+// Weight is its weighted support: over those sessions, the sum of the best
+// occurrence's weight, the least Weight among its songs (a habit is as
+// strong as its least-heard song). Support
+// decides what is frequent; Weight only ranks what is.
 type Pattern struct {
 	Items   []string
 	Support int
+	Weight  float64
 }
 
 // key joins items into a map key. Paths cannot hold a NUL byte.
@@ -184,24 +233,46 @@ func key(items []string) string { return strings.Join(items, "\x00") }
 // Under a max-gap constraint GSP prunes only on contiguous subsequences, and
 // for single-song elements those are exactly p and q, which are frequent.
 func Mine(seqs [][]string, minSup, maxLen, maxGap int) []Pattern {
+	return MineWeighted(seqs, nil, minSup, maxLen, maxGap)
+}
+
+// MineWeighted is Mine with a weight for each song of each sequence
+// (weights[i][j] for seqs[i][j]; nil means all 1), giving each pattern its
+// weighted support too.
+//
+// Frequency, and so GSP's pruning, stays on the plain session count:
+// weighted-support measures in general are not anti-monotone, so pruning
+// on them could drop patterns whose extensions qualify. The weights only
+// rank the frequent patterns.
+func MineWeighted(seqs [][]string, weights [][]float64, minSup, maxLen, maxGap int) []Pattern {
 	var out []Pattern
+	weight := func(i, j int) float64 {
+		if weights == nil {
+			return 1
+		}
+		return weights[i][j]
+	}
 
 	// Level 1: songs in at least minSup sequences.
 	count := map[string]int{}
-	for _, s := range seqs {
-		seen := map[string]bool{}
-		for _, it := range s {
-			if !seen[it] {
-				seen[it] = true
-				count[it]++
+	wsum := map[string]float64{}
+	for i, s := range seqs {
+		best := map[string]float64{}
+		for j, it := range s {
+			if w, ok := best[it]; !ok || weight(i, j) > w {
+				best[it] = weight(i, j)
 			}
+		}
+		for it, w := range best {
+			count[it]++
+			wsum[it] += w
 		}
 	}
 	level := map[string][]string{} // frequent sequences of the last level
 	for it, c := range count {
 		if c >= minSup {
 			level[it] = []string{it}
-			out = append(out, Pattern{[]string{it}, c})
+			out = append(out, Pattern{[]string{it}, c, wsum[it]})
 		}
 	}
 	frequent := []map[string][]string{nil, level} // frequent[k]: k-sequences
@@ -227,20 +298,20 @@ func Mine(seqs [][]string, minSup, maxLen, maxGap int) []Pattern {
 		// it occurs there. Occurrences are grown only from frequent
 		// prefixes, as a candidate's prefix is always frequent.
 		count := map[string]int{}
+		wsum := map[string]float64{}
 		items := map[string][]string{}
-		for _, s := range seqs {
-			seen := map[string]bool{}
-			var grow func(path []string, last int)
-			grow = func(path []string, last int) {
+		for si, s := range seqs {
+			best := map[string]float64{} // candidate -> best occurrence weight here
+			var grow func(path []string, last int, w float64)
+			grow = func(path []string, last int, w float64) {
 				if len(path) == k {
 					if isCand(path) {
 						kk := key(path)
-						if !seen[kk] {
-							seen[kk] = true
-							count[kk]++
-							if items[kk] == nil {
-								items[kk] = append([]string(nil), path...)
-							}
+						if b, ok := best[kk]; !ok || w > b {
+							best[kk] = w
+						}
+						if items[kk] == nil {
+							items[kk] = append([]string(nil), path...)
 						}
 					}
 					return
@@ -250,13 +321,18 @@ func Mine(seqs [][]string, minSup, maxLen, maxGap int) []Pattern {
 					if len(next) < k && frequent[len(next)][key(next)] == nil {
 						continue
 					}
-					grow(next, j)
+					grow(next, j, min(w, weight(si, j)))
 				}
 			}
 			for i := range s {
 				if frequent[1][s[i]] != nil {
-					grow([]string{s[i]}, i)
+					grow([]string{s[i]}, i, weight(si, i))
 				}
+			}
+			// Each sequence supports a candidate once.
+			for kk, b := range best {
+				count[kk]++
+				wsum[kk] += b
 			}
 		}
 
@@ -264,7 +340,7 @@ func Mine(seqs [][]string, minSup, maxLen, maxGap int) []Pattern {
 		for kk, c := range count {
 			if c >= minSup {
 				level[kk] = items[kk]
-				out = append(out, Pattern{items[kk], c})
+				out = append(out, Pattern{items[kk], c, wsum[kk]})
 			}
 		}
 		frequent = append(frequent, level)
@@ -299,6 +375,8 @@ type Phase struct {
 	Patterns int
 
 	seqs    [][]string
+	weights [][]float64                   // Weight of each song of seqs
+	heard   map[string]float64            // song -> sum of its Chosen plays' weights
 	next    map[string]map[string]float64 // context key -> next song -> score
 	penalty map[[2]string]int
 }
@@ -346,7 +424,9 @@ func Build(events []Event) *Model {
 			p.Last = s.End
 		}
 		p.seqs = append(p.seqs, s.Songs)
-		for _, song := range s.Chosen {
+		p.weights = append(p.weights, s.Weights)
+		for i, song := range s.Chosen {
+			p.heard[song] += s.ChosenW[i]
 			if p.Songs[song]++; p.Songs[song] == 1 {
 				m.songPhases[song] = append(m.songPhases[song], p)
 			}
@@ -354,7 +434,7 @@ func Build(events []Event) *Model {
 		skips[p.ID-1] = append(skips[p.ID-1], s.Skips...)
 	}
 	newPhase := func(first time.Time) *Phase {
-		p := &Phase{ID: len(m.Phases) + 1, Songs: map[string]int{}, First: first}
+		p := &Phase{ID: len(m.Phases) + 1, Songs: map[string]int{}, heard: map[string]float64{}, First: first}
 		m.Phases = append(m.Phases, p)
 		skips = append(skips, nil)
 		return p
@@ -436,7 +516,7 @@ func Build(events []Event) *Model {
 		// not hide a habit, and back to back only, so songs that directly
 		// follow weigh double.
 		for gap := MaxGap; gap >= 1; gap-- {
-			for _, pat := range Mine(p.seqs, minSup, MaxPatternLen, gap) {
+			for _, pat := range MineWeighted(p.seqs, p.weights, minSup, MaxPatternLen, gap) {
 				n := len(pat.Items)
 				if n < 2 {
 					continue
@@ -448,8 +528,9 @@ func Build(events []Event) *Model {
 				if p.next[ctx] == nil {
 					p.next[ctx] = map[string]float64{}
 				}
-				// Longer context is stronger evidence.
-				p.next[ctx][pat.Items[n-1]] += float64(pat.Support * (n - 1))
+				// Longer context is stronger evidence, and songs heard
+				// through weigh more than ones left early.
+				p.next[ctx][pat.Items[n-1]] += pat.Weight * float64(n-1)
 			}
 			if MaxGap == 1 {
 				break
@@ -563,9 +644,9 @@ func (m *Model) Predict(recent []string, skip func(string) bool, rng *rand.Rand)
 	}
 
 	songs := map[string]float64{}
-	for song, c := range p.Songs {
+	for song := range p.Songs {
 		if p.Has(song) {
-			songs[song] = float64(c)
+			songs[song] = p.heard[song] // how much it was heard, not just how often
 		}
 	}
 	if song := pick(songs, skip, rng); song != "" {

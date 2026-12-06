@@ -111,6 +111,9 @@ func readHistory(path string) (evs []gsp.Event, bad int, err error) {
 			bad++
 			continue
 		}
+		if !e.Counted() {
+			continue // too short to learn from (older files may hold some)
+		}
 		evs = append(evs, e)
 	}
 	return evs, bad, sc.Err()
@@ -189,6 +192,18 @@ func remine(evs []gsp.Event) {
 // speaker goroutine, so it never waits on the disk.
 func Record(e gsp.Event) {
 	if e.Path == "" {
+		return
+	}
+	if !e.Counted() {
+		// Too short to say anything: not saved or learned from. It still
+		// keeps the song from being picked again right away.
+		mu.Lock()
+		recent = append(recent, e.Path)
+		if len(recent) > recentLen {
+			recent = recent[len(recent)-recentLen:]
+		}
+		mu.Unlock()
+		log.Printf("recom: %s heard %.1fs, not recorded (need more than %ds)", filepath.Base(e.Path), e.Listened, gsp.MinPlaySeconds)
 		return
 	}
 	mu.Lock()
