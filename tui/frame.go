@@ -5,13 +5,15 @@ import (
 	"time"
 )
 
-// frame returns the frame's lines (each at most w columns), the line with
-// the cursor and the cursor's column.
-func (u *ui) frame(w int) (lines []string, cursorLine, col int) {
-	for _, j := range u.jobs {
-		lines = append(lines, Truncate(j.label+"  "+j.progress+Dim.Sprint("   ctrl+c cancels"), w))
-	}
-	lines = append(lines, Truncate(u.status, w))
+// frame returns the frame's lines (each at most w columns, at most avail of
+// them), the line with the cursor and the cursor's column. When avail is
+// short, lines are kept in this order: the input box (its text line first),
+// the status line, one line under the box (the selected row), the job lines
+// (newest first), then more rows under the box. So the input box is never
+// cut off, and the list shrinks to the room left.
+func (u *ui) frame(w, avail int) (lines []string, cursorLine, col int) {
+	avail = max(1, avail)
+	budget := avail
 
 	// The input box.
 	border := Dim
@@ -38,11 +40,39 @@ func (u *ui) frame(w int) (lines []string, cursorLine, col int) {
 			content += Dim.Sprint(Truncate(g, textW-runesWidth(shown)-1))
 		}
 	}
-	lines = append(lines, border.Sprint("╭"+strings.Repeat("─", w-2)+"╮"))
-	cursorLine = len(lines)
-	lines = append(lines, border.Sprint("│")+" "+Pad(content, inner)+" "+border.Sprint("│"))
-	lines = append(lines, border.Sprint("╰"+strings.Repeat("─", w-2)+"╯"))
+	boxTop := border.Sprint("╭" + strings.Repeat("─", w-2) + "╮")
+	boxMid := border.Sprint("│") + " " + Pad(content, inner) + " " + border.Sprint("│")
+	boxBot := border.Sprint("╰" + strings.Repeat("─", w-2) + "╯")
+	box := []string{boxTop, boxMid, boxBot}
+	boxCursor := 1
+	switch { // a screen too short for the whole box keeps its text line
+	case budget == 1:
+		box, boxCursor = []string{boxMid}, 0
+	case budget == 2:
+		box, boxCursor = []string{boxTop, boxMid}, 1
+	}
+	budget -= len(box)
 	col = 4 + runesWidth(u.buf[start:u.pos])
+
+	statusN := min(1, budget)
+	budget -= statusN
+	underMin := min(1, budget)
+	budget -= underMin
+	jobsN := min(len(u.jobs), budget)
+	budget -= jobsN
+	underN := underMin + budget // lines under the box
+
+	for _, j := range u.jobs[len(u.jobs)-jobsN:] {
+		lines = append(lines, Truncate(j.label+"  "+j.progress+Dim.Sprint("   ctrl+c cancels"), w))
+	}
+	if statusN == 1 {
+		lines = append(lines, Truncate(u.status, w))
+	}
+	cursorLine = len(lines) + boxCursor
+	lines = append(lines, box...)
+	if underN == 0 {
+		return lines, cursorLine, col
+	}
 
 	// Under the box: a spinner, the suggestions or a hint.
 	rows := u.visibleRows()
@@ -51,15 +81,29 @@ func (u *ui) frame(w int) (lines []string, cursorLine, col int) {
 		el := time.Since(u.busy.start).Seconds()
 		lines = append(lines, Truncate(Accent.Sprint(spinner[u.spin%len(spinner)])+" "+Muted.Sprint(u.busy.label)+Dim.Sprintf(" %.1fs", el), w))
 	case len(rows) > 0:
-		top := min(u.top, max(0, len(rows)-maxRows))
-		shown := rows[top:min(len(rows), top+maxRows)]
+		// As many rows as fit (at most maxRows), and a "… more" line when
+		// some are left out and there is room for it.
+		k := min(maxRows, underN, len(rows))
+		if len(rows) > k && k >= 2 && k+1 > underN {
+			k--
+		}
+		u.rowLimit = k
+		if u.sel < u.top {
+			u.top = u.sel
+		}
+		if u.sel >= u.top+k {
+			u.top = u.sel - k + 1
+		}
+		u.top = max(0, min(u.top, len(rows)-k))
+		top := u.top
+		shown := rows[top : top+k]
 		nameW := 10
 		for _, r := range shown {
 			nameW = max(nameW, Width(r.Name)+3)
 		}
 		if w >= 80 {
 			nameW = min(nameW, w/3)
-		} else { // narrow (phone): names matter more than descriptions
+		} else { // narrow: names matter more than descriptions
 			nameW = min(nameW, w*3/5)
 		}
 		for i, r := range shown {
@@ -80,7 +124,7 @@ func (u *ui) frame(w int) (lines []string, cursorLine, col int) {
 			line := marker + Pad(name, nameW) + Pad(desc, max(0, descW)) + " " + meta
 			lines = append(lines, Truncate(line, w))
 		}
-		if hiddenN := len(rows) - len(shown); hiddenN > 0 {
+		if hiddenN := len(rows) - len(shown); hiddenN > 0 && len(shown) < underN {
 			lines = append(lines, Dim.Sprintf("  … %d more  ↑/↓", hiddenN))
 		}
 	case len(u.buf) > 0 && u.hint != "":

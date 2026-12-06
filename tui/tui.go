@@ -7,8 +7,8 @@
 //   - the logs box shows system logs (config, yt-dlp, the next-song model),
 //     everything written with Log/Logf/LogWriter.
 //
-// The main box is FullPercent of the terminal in the full view, or a
-// phone-sized column centered on screen in the phone view.
+// The boxes take a share of the terminal's width (Config.Width, changed
+// with SetWidth), centered on screen.
 //
 // The whole screen is redrawn from state, so everything printed while the UI
 // runs must go through Print/Println/Printf/Writer (output) or Log/Logf/
@@ -38,6 +38,8 @@ const (
 	KeyRight
 	KeyUp
 	KeyDown
+	KeyShiftLeft  // Shift+Left: narrower boxes (any input)
+	KeyShiftRight // Shift+Right: wider boxes (any input)
 )
 
 // Row is one suggestion under the input box.
@@ -63,20 +65,22 @@ type Config struct {
 	Prompt   string                 // placeholder of the empty input
 	Title    string                 // the app's name, on the main box's border
 	Banner   []string               // lines printed when the UI starts
-	Phone    bool                   // start in the phone view
+	Width    int                    // percent of the terminal's width the boxes take; 0 means DefaultWidth
 	Logs     bool                   // start with the logs box shown
 }
 
-// Sizes of the boxes. The phone view is PhoneWidth × PhoneHeight (or less
-// on a small terminal), centered both ways; the full view is FullPercent of
-// the terminal's width and its whole height but a line above and below. The
-// logs box takes LogsPercent of the full view, or LogsWidth beside the phone.
+// Sizes of the boxes. Together they take the width percent of the
+// terminal's width (DefaultWidth unless set; MinWidth to MaxWidth), but
+// never fewer than MinCols columns when the terminal has them, and its whole
+// height but a line above and below. The logs box takes LogsPercent of that
+// when it is at least LogsMinTotal columns.
 const (
-	PhoneWidth  = 48
-	PhoneHeight = 44
-	FullPercent = 80
-	LogsPercent = 35
-	LogsWidth   = 44
+	DefaultWidth = 80
+	MinWidth     = 20
+	MaxWidth     = 100
+	MinCols      = 40
+	LogsPercent  = 35
+	LogsMinTotal = 90
 )
 
 const (
@@ -95,11 +99,15 @@ type ui struct {
 	plain  bool // no terminal: plain lines
 	raw    *term.State
 
-	out, logs           []string // output and log lines
-	partial, logPartial string   // text not yet ended by a newline
-	scroll, logScroll   int      // rows scrolled up from the newest
-	phone, showLogs     bool
-	lastFrame           string // what is on screen, to skip identical redraws
+	out, logs           []string  // output and log lines
+	partial, logPartial string    // text not yet ended by a newline
+	scroll, logScroll   int       // rows scrolled up from the newest
+	widthPct            int       // the width set with SetWidth
+	previewPct          int       // a width shown instead until cleared (PreviewWidth); 0 means none
+	widthNoteUntil      time.Time // show the width on the main box's border until then
+	showLogs            bool
+	lastRows            []string // the rows on screen, to write only those that change
+	lastCursor          cursor
 	lastW, lastH        int
 	histRows            int // rows of output the main box showed last
 
@@ -109,6 +117,7 @@ type ui struct {
 	rows        []Row
 	hint        string
 	sel, top    int
+	rowLimit    int   // list rows that fit when last drawn (at most maxRows)
 	hidden      bool  // Esc closed the list until the next edit
 	pinned      []Row // rows set by Pin, kept while the input is pinnedInput
 	pinnedInput string
@@ -154,7 +163,7 @@ func Run(cfg Config) {
 		return
 	}
 	u.mu.Lock()
-	u.raw, u.active, u.phone, u.showLogs = raw, true, cfg.Phone, cfg.Logs
+	u.raw, u.active, u.widthPct, u.showLogs = raw, true, clampWidth(cfg.Width), cfg.Logs
 	os.Stdout.WriteString("\x1b[?1049h\x1b[H\x1b[2J") // the alternate screen
 	u.mu.Unlock()
 	for _, l := range cfg.Banner {
@@ -397,20 +406,56 @@ func (j *Job) Done() {
 	u.mu.Unlock()
 }
 
-// SetPhone switches between the phone view and the full view.
-func SetPhone(on bool) {
+// SetWidth sets the percent of the terminal's width the boxes take
+// (clamped to MinWidth-MaxWidth; 0 means DefaultWidth).
+func SetWidth(percent int) {
 	u.mu.Lock()
-	u.phone = on
+	u.widthPct = clampWidth(percent)
 	u.scroll, u.logScroll = 0, 0
+	u.widthNoteUntil = time.Now().Add(1500 * time.Millisecond)
 	u.redrawLocked()
 	u.mu.Unlock()
 }
 
-// IsPhone reports whether the phone view is chosen.
-func IsPhone() bool {
+// WidthPercent is the percent of the terminal's width the boxes take.
+func WidthPercent() int {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.phone
+	return clampWidth(u.widthPct)
+}
+
+// PreviewWidth shows the boxes at percent (clamped like SetWidth) without
+// changing the width set with SetWidth, until it is called with 0. It takes
+// effect at the next redraw, so it may be called from Config.Complete.
+func PreviewWidth(percent int) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if percent == 0 {
+		u.previewPct = 0
+	} else {
+		u.previewPct = clampWidth(percent)
+	}
+}
+
+// shownWidth is the percent the boxes are drawn at. Call with u.mu held.
+func (u *ui) shownWidth() int {
+	if u.previewPct != 0 {
+		return u.previewPct
+	}
+	return clampWidth(u.widthPct)
+}
+
+// WidthRange is the range of width percents that change the layout on this
+// terminal: below lo the boxes stay MinCols columns wide.
+func WidthRange() (lo, hi int) {
+	return widthFloor(termSize().w), MaxWidth
+}
+
+func clampWidth(p int) int {
+	if p == 0 {
+		return DefaultWidth
+	}
+	return max(MinWidth, min(MaxWidth, p))
 }
 
 // SetLogs shows or hides the logs box.
@@ -450,8 +495,12 @@ func (u *ui) refreshStatus() {
 	st := u.cfg.Status(cw)
 	u.mu.Lock()
 	sz := termSize()
-	if st != u.status || u.busy != nil || len(u.jobs) > 0 || sz.w != u.lastW || sz.h != u.lastH {
+	noteDone := !u.widthNoteUntil.IsZero() && time.Now().After(u.widthNoteUntil)
+	if st != u.status || u.busy != nil || len(u.jobs) > 0 || sz.w != u.lastW || sz.h != u.lastH || noteDone {
 		u.status = st
+		if noteDone {
+			u.widthNoteUntil = time.Time{}
+		}
 		u.redrawLocked()
 	}
 	u.mu.Unlock()

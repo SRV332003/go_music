@@ -61,6 +61,12 @@ func (u *ui) handle(k key) {
 			} else {
 				u.setPos(len(u.buf))
 			}
+		case "[1;2D", "[d": // Shift+Left / Shift+Right (xterm / rxvt)
+			u.cfg.Key(KeyShiftLeft)
+			return
+		case "[1;2C", "[c":
+			u.cfg.Key(KeyShiftRight)
+			return
 		case "[H", "OH", "[1~", "[7~":
 			u.setPos(0)
 		case "[5~": // PgUp / PgDn scroll the output, with Alt the logs
@@ -142,7 +148,7 @@ func (u *ui) handle(k key) {
 			edited = u.historyMove(1)
 		case 0x0c: // Ctrl+L: paint the screen again
 			u.mu.Lock()
-			u.lastFrame = ""
+			u.invalidate()
 			if u.active {
 				os.Stdout.WriteString("\x1b[2J")
 			}
@@ -231,8 +237,12 @@ func (u *ui) moveSel(d int) {
 	if u.sel < u.top {
 		u.top = u.sel
 	}
-	if u.sel >= u.top+maxRows {
-		u.top = u.sel - maxRows + 1
+	limit := maxRows // the rows the list showed last (fewer on a short screen)
+	if u.rowLimit > 0 {
+		limit = u.rowLimit
+	}
+	if u.sel >= u.top+limit {
+		u.top = u.sel - limit + 1
 	}
 }
 

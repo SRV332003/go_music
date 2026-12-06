@@ -27,6 +27,7 @@ var nextModes = []struct{ name, desc string }{
 
 // complete gives the rows under the input box for what is typed.
 func complete(input string) ([]tui.Row, string) {
+	previewWidth(input)
 	switch {
 	case input == "":
 		return nil, ""
@@ -102,22 +103,22 @@ func completeCommand(s string) ([]tui.Row, string) {
 			}
 		}
 		return rows, "/mode alone shows what was learned"
-	case "view":
-		cur := viewFull
-		if tui.IsPhone() {
-			cur = viewPhone
-		}
+	case "width":
+		cur := tui.WidthPercent()
 		var rows []tui.Row
-		for _, v := range []struct{ name, desc string }{{viewFull, "80% of the terminal's width"}, {viewPhone, "a phone-sized column in the middle"}} {
-			if strings.HasPrefix(v.name, strings.ToLower(arg)) {
-				r := tui.Row{Name: v.name, Desc: v.desc, Line: head + v.name}
-				if v.name == cur {
+		if strings.HasPrefix("default", strings.ToLower(arg)) {
+			rows = append(rows, tui.Row{Name: "default", Desc: fmt.Sprintf("%d%% of the terminal", tui.DefaultWidth), Line: head + "default"})
+		}
+		for _, p := range []int{60, 70, 80, 90, 100} {
+			if v := strconv.Itoa(p); strings.HasPrefix(v, strings.TrimSuffix(arg, "%")) && arg != v {
+				r := tui.Row{Name: v + "%", Line: head + v}
+				if p == cur {
 					r.Meta = "current"
 				}
 				rows = append(rows, r)
 			}
 		}
-		return rows, ""
+		return rows, fmt.Sprintf("now %d%% · any percent from %d to %d · shift+←/→ changes it in steps", cur, tui.MinWidth, tui.MaxWidth)
 	case "logs":
 		var rows []tui.Row
 		cur := map[bool]string{true: "on", false: "off"}[tui.LogsShown()]

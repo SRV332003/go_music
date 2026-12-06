@@ -11,8 +11,10 @@ The player takes over the terminal window (like `htop` or `vim`) and gives it ba
 - **The player** (left): what has happened (songs played, results, messages), and at its bottom a status line (what is playing, a progress bar, the time, volume, loop and the [next song mode](#next-song-mode)), the input box, which always has focus, and under it suggestions for what you typed, or a line of key hints when it is empty. `PgUp`/`PgDn` scroll back through what has happened.
 - **Logs** (right): raw system logs: the config file, the library scan, the commands yt-dlp runs and its output, and what the next-song model decides. `Alt+PgUp`/`Alt+PgDn` scroll them. `/logs off` hides this box, `/logs on` shows it again; the choice is saved in `~/.config/dhvani/logs`.
 
-### Views
-`/view full` (the default) makes the boxes 80% of the terminal's width and its full height; `/view phone` makes the player a phone-sized column (48 × 44) in the middle of the screen, with the logs beside it when there is room. The choice is saved in `~/.config/dhvani/view` and used the next time the player starts. On a small terminal the boxes shrink to fit.
+### Width
+The boxes take 80% of the terminal's width (and its full height) by default. Change it with **`/width <percent>`** (20 to 100, for example `/width 60`): while you type, the screen already shows the new width, and `Enter` keeps it. **`Shift+Left`/`Shift+Right`** make the player narrower or wider in steps of 5%, right away. The width is saved in `~/.config/dhvani/width` and used the next time the player starts; `/width default` goes back to 80%. The boxes are never narrower than 40 columns (or the terminal, when it is smaller), so on a narrow terminal the smallest width that changes anything is higher: `Shift+Left` stops there (the border shows `(min)`), and `/width` says so when you ask for less (the setting is kept for wider terminals). The logs box shows beside the player only when together they have at least 90 columns.
+
+On a short terminal the input box always stays whole: the list of suggestions shows fewer rows first, then the download lines, then the status line. A terminal smaller than 20 × 5 shows only a note asking for a bigger one.
 
 ## What You Type
 - **A song name**: the list shows matching songs of your library. Press `Enter` to play the highlighted one. The last row, **Search YouTube for "…"**, searches YouTube; its results then replace the list, and `Enter` downloads and plays one.
@@ -28,6 +30,7 @@ Downloads and YouTube searches run in the background: you can keep typing and pl
 - **`Esc`**: close the list (YouTube results go back to the library results), then clear the input.
 - **`Ctrl+C`**: clear the input. On an empty input, cancel a running download or YouTube search; if there is none, quit.
 - **`PgUp`/`PgDn`**: scroll the player's output; with `Alt`, the logs.
+- **`Shift+Left`/`Shift+Right`**: make the player narrower / wider (see [Width](#width)).
 - **`Ctrl+P`/`Ctrl+N`**: lines you entered before. `Ctrl+W` deletes a word, `Ctrl+U` the input before the cursor, `Ctrl+L` paints the screen again.
 
 ### When the input is empty
@@ -47,7 +50,7 @@ Downloads and YouTube searches run in the background: you can keep typing and pl
 - **`/cd <folder>`**: change the music folder (see [Folder Navigation](#folder-navigation)).
 - **`/download <link>`**: download a YouTube link and play it (pasting the link does the same).
 - **`/alias [name|remove]`**: the custom command name (see below).
-- **`/view [full|phone]`**: 80% of the terminal, or a phone-sized column in the middle (see [Views](#views)).
+- **`/width [percent|default]`**: how much of the terminal's width the player takes (see [Width](#width)). `/width` alone shows it.
 - **`/logs [on|off]`**: show or hide the logs box.
 - **`/clear`**: clear the player's output.
 - **`/help`**: show the keys and commands.

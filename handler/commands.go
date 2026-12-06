@@ -46,7 +46,7 @@ func init() {
 		{name: "cd", args: "<folder>", desc: "change the music folder", needsArg: true, run: cdCmd},
 		{name: "download", args: "<link>", desc: "download a YouTube link and play it", needsArg: true, run: func(a string) { download(a, "") }},
 		{name: "alias", args: "[name|remove]", desc: "the custom command name", run: aliasCmd},
-		{name: "view", args: "[full|phone]", desc: "80% of the terminal, or a phone-sized column", run: viewCmd},
+		{name: "width", args: "[percent|default]", desc: "how much of the terminal's width the player takes", run: widthCmd},
 		{name: "logs", args: "[on|off]", desc: "show or hide the logs box", run: logsCmd},
 		{name: "clear", desc: "clear the output", run: func(string) { tui.Clear() }},
 		{name: "help", desc: "show what you can do", run: func(string) { help() }},
@@ -306,6 +306,7 @@ func help() {
 	b.WriteString(k("ctrl+c", "clear the input; cancel a download; on empty input, quit"))
 	b.WriteString(k("ctrl+p ctrl+n", "earlier lines you entered"))
 	b.WriteString(k("pgup pgdn", "scroll the output (alt+pgup/pgdn: the logs)"))
+	b.WriteString(k("shift+← →", "make the player narrower / wider (saved)"))
 	b.WriteString(tui.AccentB.Sprint("When the input is empty") + "\n")
 	b.WriteString(k("space", "pause / resume"))
 	b.WriteString(k("← →", "seek 10 seconds"))

@@ -2,8 +2,10 @@ package handler
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,8 +14,6 @@ import (
 	"github.com/SRV332003/go_music/player"
 	"github.com/SRV332003/go_music/recom"
 	"github.com/SRV332003/go_music/tui"
-
-	"golang.org/x/term"
 )
 
 // Run runs the terminal UI until the player exits.
@@ -29,7 +29,7 @@ func Run(version string) {
 		Prompt:   "Search songs, paste a YouTube link, or type / for commands",
 		Hint:     k("space", "pause") + k("←/→", "seek") + k("↑/↓", "volume") + k("/", "commands") + k("ctrl+c", "quit"),
 		Title:    cmdname.Name(),
-		Phone:    loadView() == viewPhone,
+		Width:    loadWidth(),
 		Logs:     loadSetting("logs", "on") == "on",
 		Banner: []string{
 			"",
@@ -40,15 +40,6 @@ func Run(version string) {
 		},
 	})
 }
-
-// The view setting: the full terminal width, or a phone-sized column in
-// the middle. It is saved in ~/.config/dhvani/view.
-const (
-	viewFull  = "full"
-	viewPhone = "phone"
-)
-
-func viewFile() string { return filepath.Join(filemanager.ConfigDir(), "view") }
 
 // loadSetting reads a one-word setting from ~/.config/dhvani/<name>.
 func loadSetting(name, def string) string {
@@ -83,34 +74,93 @@ func logsCmd(arg string) {
 	}
 }
 
-func loadView() string {
-	b, _ := os.ReadFile(viewFile())
-	if strings.TrimSpace(string(b)) == viewPhone {
-		return viewPhone
+// loadWidth reads the saved width (percent of the terminal), or 0 for the
+// default when none is saved or it is not a valid percent.
+func loadWidth() int {
+	v := loadSetting("width", "")
+	if v == "" {
+		return 0
 	}
-	return viewFull
+	p, err := parsePercent(v)
+	if err != nil {
+		log.Printf("Ignoring ~/.config/dhvani/width (%q): %v", v, err)
+		return 0
+	}
+	return p
 }
 
-// viewCmd shows or sets the view.
-func viewCmd(arg string) {
-	cur := viewFull
-	if tui.IsPhone() {
-		cur = viewPhone
+// parsePercent reads "60" or "60%" as a width between tui.MinWidth and
+// tui.MaxWidth.
+func parsePercent(s string) (int, error) {
+	p, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(s), "%"))
+	if err != nil || p < tui.MinWidth || p > tui.MaxWidth {
+		return 0, fmt.Errorf("the width is a percent from %d to %d", tui.MinWidth, tui.MaxWidth)
 	}
-	switch strings.ToLower(arg) {
+	return p, nil
+}
+
+// widthStep is how much Shift+Left/Right change the width.
+const widthStep = 5
+
+// stepWidth makes the player d percent wider (narrower when negative), right
+// away, and saves it.
+// It steps from the width actually shown and stops at the terminal's floor
+// (below it the boxes stay at their minimum columns, so a step would change
+// nothing on screen).
+func stepWidth(d int) {
+	lo, hi := tui.WidthRange()
+	before := tui.WidthPercent()
+	p := max(lo, min(hi, max(lo, before)+d))
+	tui.SetWidth(p) // also when unchanged: the border shows the width at the limit
+	if p != before {
+		saveSetting("width", strconv.Itoa(p))
+	}
+}
+
+// floorNote says when a width is below what this terminal can show.
+func floorNote(p int) string {
+	if lo, _ := tui.WidthRange(); p < lo {
+		return fmt.Sprintf(" This terminal is too narrow for it: the player stays at its minimum of %d columns (about %d%%) until the terminal is wider.", tui.MinCols, lo)
+	}
+	return ""
+}
+
+// previewWidth shows the width typed in "/width N" before Enter is pressed,
+// and the saved width again for any other input. Called by complete.
+func previewWidth(input string) {
+	name, arg, ok := strings.Cut(strings.TrimPrefix(input, "/"), " ")
+	if ok && strings.HasPrefix(input, "/") && strings.EqualFold(name, "width") {
+		if p, err := parsePercent(arg); err == nil {
+			tui.PreviewWidth(p)
+			return
+		}
+	}
+	tui.PreviewWidth(0)
+}
+
+// widthCmd shows or sets the share of the terminal's width the player
+// takes. It is saved in ~/.config/dhvani/width.
+func widthCmd(arg string) {
+	switch arg = strings.ToLower(strings.TrimSpace(arg)); arg {
 	case "":
-		tui.Printf("View: %s. Change it with /view full or /view phone.\n", cur)
-		return
-	case viewFull, viewPhone:
+		lo, hi := tui.WidthRange()
+		tui.Printf("Width: %d%% of the terminal.%s Change it with /width <%d-%d> or /width default (shift+←/→ in steps).\n",
+			tui.WidthPercent(), floorNote(tui.WidthPercent()), lo, hi)
+	case "default":
+		tui.SetWidth(tui.DefaultWidth)
+		if err := os.Remove(filepath.Join(filemanager.ConfigDir(), "width")); err != nil && !os.IsNotExist(err) {
+			tui.Println("Could not reset the setting:", err)
+		}
+		tui.Printf("Width: %d%% (the default).\n", tui.DefaultWidth)
 	default:
-		tui.Println("Usage: /view [full|phone]")
-		return
-	}
-	v := strings.ToLower(arg)
-	saveSetting("view", v)
-	tui.SetPhone(v == viewPhone)
-	if v == viewPhone && tui.PhoneWidth+2 > termCols() {
-		tui.Println("The terminal is too narrow for the phone view; it shows when the terminal is wider.")
+		p, err := parsePercent(arg)
+		if err != nil {
+			tui.Printf("Usage: /width <%d-%d>|default (%v)\n", tui.MinWidth, tui.MaxWidth, err)
+			return
+		}
+		tui.SetWidth(p)
+		saveSetting("width", strconv.Itoa(p))
+		tui.Printf("Width: %d%%.%s\n", p, floorNote(p))
 	}
 }
 
@@ -127,12 +177,23 @@ func onKey(k tui.Key) {
 		player.ChangeVolume(0.5)
 	case tui.KeyDown:
 		player.ChangeVolume(-0.5)
+	case tui.KeyShiftLeft:
+		stepWidth(-widthStep)
+	case tui.KeyShiftRight:
+		stepWidth(widthStep)
 	}
 }
 
 // status is the line above the input box.
 func status(w int) string {
-	st := player.Now()
+	return statusLine(player.Now(), fmt.Sprint(recom.CurrentMode()), w)
+}
+
+// statusLine lays out the status line for st in w columns. The time always
+// shows, then the progress bar, then the title, cut short to the room left
+// (never the other way around); the volume/loop/mode tags only show when
+// the title still gets a fair share of the line.
+func statusLine(st player.State, mode string, w int) string {
 	if st.Title == "" {
 		return tui.Dim.Sprint("■ ") + tui.Muted.Sprint("Nothing playing") + tui.Dim.Sprint("   type a song name, or / for commands")
 	}
@@ -140,28 +201,56 @@ func status(w int) string {
 	if st.Loop {
 		loop = "on"
 	}
-	tags := fmt.Sprintf("vol %d%% · loop %s · next: %s", st.Volume, loop, recom.CurrentMode())
-	icon, title := tui.Accent.Sprint("▶ "), tui.Bold.Sprint(st.Title)
+	tags := fmt.Sprintf("vol %d%% · loop %s · next: %s", st.Volume, loop, mode)
+	icon, style := tui.Accent.Sprint("▶ "), tui.Bold
 	if st.Paused {
-		icon, title, tags = tui.Warn.Sprint("❚❚ "), tui.Muted.Sprint(st.Title), "paused · "+tags
+		icon, style, tags = tui.Warn.Sprint("❚❚ "), tui.Muted, "paused · "+tags
 	}
 	frac := 0.0
 	if st.Len > 0 {
 		frac = float64(st.Pos) / float64(st.Len)
 	}
-	times := tui.Muted.Sprint(clock(st.Pos) + " / " + clock(st.Len))
+	// The position takes as many columns as the length, so the title does
+	// not get a column shorter when the minutes gain a digit.
+	length := clock(st.Len)
+	times := tui.Muted.Sprintf("%*s / %s", len(length), clock(st.Pos), length)
 	right := tui.Muted.Sprint(tags)
-	// Shorten the bar before dropping the tags; then drop the bar.
-	for _, bar := range []int{20, 10} {
-		left := icon + title + "  " + tui.Bar(frac, bar) + "  " + times
-		if gap := w - tui.Width(left) - tui.Width(right); gap >= 2 {
-			return left + fmt.Sprintf("%*s", gap, "") + right
+	titleW := tui.Width(st.Title)
+
+	// Tried in order: the first whose title gets at least minTitle columns
+	// (or all it needs, when shorter) wins.
+	layouts := []struct {
+		bar      int // 0: no bar
+		tags     bool
+		minTitle int
+	}{
+		{20, true, 24}, {10, true, 24}, // tags only beside a fair share of title
+		{20, false, 16}, {10, false, 10}, {6, false, 4},
+		{0, false, 1}, // too narrow for a bar: the time still shows
+	}
+	for _, l := range layouts {
+		fixed := tui.Width(icon) + 2 + tui.Width(times)
+		if l.bar > 0 {
+			fixed += l.bar + 2
 		}
+		if l.tags {
+			fixed += 2 + tui.Width(right)
+		}
+		room := w - fixed
+		if room < min(titleW, l.minTitle) {
+			continue
+		}
+		left := icon + style.Sprint(tui.Truncate(st.Title, room)) + "  "
+		if l.bar > 0 {
+			left += tui.Bar(frac, l.bar) + "  "
+		}
+		left += times
+		if !l.tags {
+			return left
+		}
+		return left + fmt.Sprintf("%*s", w-tui.Width(left)-tui.Width(right), "") + right
 	}
-	if left := icon + title + "  " + tui.Bar(frac, 10) + "  " + times; tui.Width(left) <= w {
-		return left
-	}
-	return icon + title + "  " + times
+	return tui.Truncate(icon+times, w) // not even a column for the title
 }
 
 // tildePath writes the home folder as ~.
@@ -179,11 +268,4 @@ func clock(d time.Duration) string {
 		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
 	}
 	return fmt.Sprintf("%d:%02d", s/60, s%60)
-}
-
-func termCols() int {
-	if w, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
-		return w
-	}
-	return 80
 }
