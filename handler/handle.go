@@ -36,6 +36,8 @@ func HandleWordCommands(s string) {
 			skipHandler(args)
 		case "alias":
 			aliasHandler(args)
+		case "mode":
+			modeHandler(args)
 		case "exit":
 			// Leave command mode (as documented in Usage.md).
 		default:

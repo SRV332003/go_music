@@ -6,6 +6,7 @@ import (
 
 	"github.com/SRV332003/go_music/cmdname"
 	"github.com/SRV332003/go_music/handler"
+	"github.com/SRV332003/go_music/recom"
 
 	"github.com/eiannone/keyboard"
 	"github.com/fatih/color"
@@ -16,6 +17,7 @@ func main() {
 	if !cmdname.PromptFirstRun() {
 		handler.ClearScr()
 	}
+	recom.Load()
 	fmt.Print(color.CyanString("dhvani > "))
 
 	for {

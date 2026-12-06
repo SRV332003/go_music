@@ -30,11 +30,16 @@ func LenFiles() int {
 // a download), but GetRandom also reads it from the speaker goroutine, so
 // changes and cross-goroutine reads hold mutex.
 var files []Song
+var byPath = map[string]int{} // path -> index in files
 var mutex sync.Mutex
 
 var userDir, _ = os.UserHomeDir()
 var configFile = path.Join(userDir, ".config", "dhvani", "config.cnf")
 var configDir = path.Join(userDir, ".config", "dhvani")
+
+// ConfigDir is the folder of the player's settings and listening history.
+func ConfigDir() string { return configDir }
+
 var MusicDir string
 var defaultMusicDir = path.Join(userDir, "Music")
 
@@ -147,7 +152,20 @@ func AddSong(path string) Song {
 	}
 	s := Song{ID: len(files), Name: songName(path), Path: path}
 	files = append(files, s)
+	byPath[path] = s.ID
 	return s
+}
+
+// SongByPath returns the library's song at path, if it is in the library.
+// It is called from the speaker goroutine.
+func SongByPath(path string) (Song, bool) {
+	mutex.Lock()
+	defer mutex.Unlock()
+	i, ok := byPath[path]
+	if !ok {
+		return Song{}, false
+	}
+	return files[i], true
 }
 
 // GetRandom returns a random song, or an empty Song if the library is empty.
@@ -203,6 +221,7 @@ func refreshList() {
 	defer mutex.Unlock()
 
 	files = nil
+	byPath = map[string]int{}
 
 	err := filepath.WalkDir(MusicDir, func(path string, d fs.DirEntry, err error) error {
 
@@ -220,6 +239,7 @@ func refreshList() {
 
 			fmt.Println(song)
 			files = append(files, song)
+			byPath[path] = song.ID
 		}
 
 		return nil
