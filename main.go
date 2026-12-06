@@ -6,6 +6,7 @@ import (
 
 	"github.com/SRV332003/go_music/cmdname"
 	"github.com/SRV332003/go_music/handler"
+	"github.com/SRV332003/go_music/player"
 	"github.com/SRV332003/go_music/recom"
 
 	"github.com/eiannone/keyboard"
@@ -26,6 +27,7 @@ func main() {
 		if err != nil {
 			// No usable terminal (stdin closed or not a terminal).
 			fmt.Fprintln(os.Stderr, "\nCannot read the keyboard:", err)
+			player.Shutdown()
 			os.Exit(1)
 		}
 

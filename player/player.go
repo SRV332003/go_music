@@ -28,10 +28,13 @@ var speakerRate beep.SampleRate
 var loop bool
 
 // The pipeline's pause and volume stages live for the whole run; Play only
-// gives ctrl a new stream, so volume carries over between songs. heard sits
-// under ctrl, so it counts only audio that plays: not pauses.
+// gives ctrl a new stream, so volume carries over between songs.
+var ctrl = &beep.Ctrl{}
+
+// heard counts the samples of the current song that played. setStream wraps
+// each song in its own counter, under ctrl, so pauses are not counted and a
+// song change inside one speaker buffer splits it correctly.
 var heard = &counter{}
-var ctrl = &beep.Ctrl{Streamer: heard}
 var volume = &effects.Volume{Streamer: ctrl, Base: 2}
 
 // cur is the play in progress, for the listening history.
@@ -79,7 +82,7 @@ func play(song filemanager.Song, src, via string) error {
 	// the globals change.
 	speaker.Clear()
 	if seeker != nil {
-		finish(gsp.Picked, seeker.Position())
+		finish(endedBy(gsp.Picked))
 	}
 
 	// The speaker can only be initialised once (later Init calls fail), so
@@ -95,7 +98,7 @@ func play(song filemanager.Song, src, via string) error {
 
 	setStream(s, fmtt)
 	fresh, nextPressed = true, false
-	heard.s, ctrl.Paused = beep.Iterate(iterator), false
+	ctrl.Streamer, ctrl.Paused = beep.Iterate(iterator), false
 	begin(song, src, via)
 	speaker.Play(volume)
 
@@ -150,10 +153,12 @@ func setStream(s beep.StreamSeekCloser, fmtt beep.Format) {
 		seeker.Close()
 	}
 	seeker, format = s, fmtt
-	streamer = s
+	var out beep.Streamer = s
 	if fmtt.SampleRate != speakerRate {
-		streamer = beep.Resample(4, fmtt.SampleRate, speakerRate, s)
+		out = beep.Resample(4, fmtt.SampleRate, speakerRate, s)
 	}
+	heard = &counter{s: out}
+	streamer = heard
 }
 
 // iterator runs on the speaker goroutine, under the speaker lock, each time
@@ -178,20 +183,21 @@ func iterator() beep.Streamer {
 	if byUser {
 		at, by = nextAt, gsp.Next
 	}
-	prev, prevVia := cur.song, cur.via
+	prev, prevSrc, prevVia := cur.song, cur.src, cur.via
 	finish(by, at)
 
 	song, via, why := recom.Next(prev)
 	if song.Path == "" { // empty library: keep playing the current song
 		seeker.Seek(0)
-		begin(prev, gsp.Auto, prevVia)
+		begin(prev, prevSrc, prevVia)
 		return streamer
 	}
 	s, fmtt, err := openSong(song.Path)
 	if err != nil {
 		fmt.Println("\rCould not open", song.Path, ":", err)
+		recom.Unplayable(song.Path)
 		seeker.Seek(0) // keep playing the current song
-		begin(prev, gsp.Auto, prevVia)
+		begin(prev, prevSrc, prevVia)
 		return streamer
 	}
 	// Keep ctrl and volume: they are what the speaker is playing, so pause
@@ -252,10 +258,25 @@ func finish(by string, at int) {
 func Shutdown() {
 	if seeker != nil {
 		speaker.Lock()
-		finish(gsp.Quit, seeker.Position())
+		finish(endedBy(gsp.Quit))
 		speaker.Unlock()
+		// Stop the pipeline, so no later song change records a play
+		// while the history is being closed.
+		speaker.Clear()
 	}
 	recom.Close()
+}
+
+// endedBy is how and where the play in progress ends when it is stopped
+// from outside the speaker (by): n may have been pressed while paused, in
+// which case iterator has not run yet and the song ended at nextAt. Call it
+// under the speaker lock or after speaker.Clear.
+func endedBy(by string) (string, int) {
+	if nextPressed {
+		nextPressed = false
+		return gsp.Next, nextAt
+	}
+	return by, seeker.Position()
 }
 
 func SetLoop(l bool) {

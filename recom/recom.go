@@ -123,7 +123,10 @@ func writer(ch <-chan gsp.Event, done chan<- struct{}) {
 		if f == nil && !failed {
 			var err error
 			if err = os.MkdirAll(filemanager.ConfigDir(), 0777); err == nil {
-				f, err = os.OpenFile(historyFile(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0666)
+				f, err = os.OpenFile(historyFile(), os.O_APPEND|os.O_CREATE|os.O_RDWR, 0666)
+			}
+			if err == nil {
+				err = endLine(f)
 			}
 			if err != nil {
 				fmt.Println("\rCould not save the listening history:", err)
@@ -145,11 +148,36 @@ func writer(ch <-chan gsp.Event, done chan<- struct{}) {
 	}
 }
 
+// endLine adds a newline if the file does not end in one (a line cut short
+// by a crash), so the next play starts a line of its own.
+func endLine(f *os.File) error {
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return err
+	}
+	last := make([]byte, 1)
+	if _, err := f.ReadAt(last, info.Size()-1); err != nil {
+		return err
+	}
+	if last[0] != '\n' {
+		_, err = f.Write([]byte{'\n'})
+	}
+	return err
+}
+
 // remine builds a model from evs and makes it current.
+// If enough plays came in meanwhile, it learns again.
 func remine(evs []gsp.Event) {
 	m := gsp.Build(evs)
 	mu.Lock()
 	model, mining = m, false
+	if fresh >= remineEvery {
+		fresh, mining = 0, true
+		evs = append([]gsp.Event(nil), events...)
+		mu.Unlock()
+		remine(evs)
+		return
+	}
 	mu.Unlock()
 }
 
@@ -176,30 +204,46 @@ func Record(e gsp.Event) {
 		fresh, mining = 0, true
 		go remine(append([]gsp.Event(nil), events...))
 	}
-	mu.Unlock()
-
-	if writes == nil {
-		return
+	full := false
+	if writes != nil { // nil before Load and after Close
+		select {
+		case writes <- e:
+		default:
+			full = true
+		}
 	}
-	select {
-	case writes <- e:
-	default:
+	mu.Unlock()
+	if full {
 		fmt.Println("\rListening history is behind; a play was not saved.")
 	}
 }
 
-// Close saves the plays still waiting to be written. Record must not be
-// called after it.
+// Unplayable keeps a song that could not be opened from being picked again
+// in this session.
+func Unplayable(path string) {
+	mu.Lock()
+	recent = append(recent, path)
+	if len(recent) > recentLen {
+		recent = recent[len(recent)-recentLen:]
+	}
+	mu.Unlock()
+}
+
+// Close saves the plays still waiting to be written. Plays recorded after
+// it are not saved.
 func Close() {
-	if writes == nil {
+	mu.Lock()
+	ch, done := writes, wrote
+	writes = nil
+	mu.Unlock()
+	if ch == nil {
 		return
 	}
-	close(writes)
+	close(ch)
 	select {
-	case <-wrote:
+	case <-done:
 	case <-time.After(2 * time.Second):
 	}
-	writes = nil
 }
 
 // Next chooses the song to play after current. via is how (gsp.ViaRandom,
