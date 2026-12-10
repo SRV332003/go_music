@@ -17,6 +17,9 @@ func setup(t *testing.T) (home string) {
 	old := MusicDir
 	MusicDir = filepath.Join(home, "Music")
 	t.Cleanup(func() { MusicDir = old })
+	// Cleanups run last-first: save while HOME is still the temp folder, so
+	// the background saver has nothing left to write into the real library.
+	t.Cleanup(Flush)
 	mutex.Lock()
 	setFiles(nil)
 	folders, offline = nil, nil
