@@ -334,6 +334,13 @@ func (u *ui) redrawLocked() {
 		h.logsX0, h.logsX1 = g.x+g.mainW+1, g.x+g.mainW+1+g.sideW
 		h.sideLogsY0 = g.y + g.outH
 		h.songY0, h.songN, h.songTop = g.y+g.outH+1, end-start, start
+
+		// Apply the song's tint color to the song list box rows (not logs).
+		if r := tinter(); r != nil {
+			for i := g.outH; i < len(side); i++ {
+				side[i] = r.Replace(side[i])
+			}
+		}
 	}
 	u.hit = h
 
