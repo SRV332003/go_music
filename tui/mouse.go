@@ -8,15 +8,17 @@ import (
 
 // SGR mouse reporting: clicks and the wheel, as ESC [ < b ; x ; y M/m.
 const (
-	mouseOn  = "\x1b[?1000h\x1b[?1006h"
-	mouseOff = "\x1b[?1000l\x1b[?1006l"
+	mouseOn  = "\x1b[?1000h\x1b[?1003h\x1b[?1006h"
+	mouseOff = "\x1b[?1003l\x1b[?1000l\x1b[?1006l"
 )
 
 // hitMap is where the last frame drew what a click can act on, in screen
 // cells (0-based). A count of 0 means it was not drawn.
 type hitMap struct {
 	mainX0, mainX1         int // the main box's content columns, [x0, x1)
-	logsX0, logsX1         int // the logs box, borders included
+	logsX0, logsX1         int // the right side column, borders included
+	sideLogsY0             int // first row of the songs box in the right column; 0 = no split
+	songY0, songN, songTop int // content rows of the song list; songTop is the scroll offset
 	panelY0, panelN        int
 	statusY                int // -1 when not shown
 	listY0, listN, listTop int // suggestion rows, and the index of the first
@@ -77,13 +79,32 @@ func parseMouse(seq string) (b, x, y int, press, ok bool) {
 // mouse acts on a mouse event (UI goroutine).
 func (u *ui) mouseEvent(seq string) {
 	b, x, y, press, ok := parseMouse(seq)
-	if !ok || !press || b&32 != 0 { // releases and motion do nothing
+	if !ok || !press {
 		return
 	}
 	u.mu.Lock()
 	h := u.hit
 	u.mu.Unlock()
 	inLogs := h.logsX1 > h.logsX0 && x >= h.logsX0 && x < h.logsX1
+
+	if b&32 != 0 { // motion event: update song hover
+		newHover := -1
+		if inLogs && h.songN > 0 && y >= h.songY0 && y < h.songY0+h.songN {
+			i := h.songTop + (y - h.songY0)
+			u.mu.Lock()
+			if i >= 0 && i < len(u.songList) {
+				newHover = i
+			}
+			u.mu.Unlock()
+		}
+		u.mu.Lock()
+		if newHover != u.hoverSong {
+			u.hoverSong = newHover
+			u.redrawLocked()
+		}
+		u.mu.Unlock()
+		return
+	}
 	in := func(y0, n int) bool { return n > 0 && y >= y0 && y < y0+n }
 	switch b &^ (4 | 8 | 16) { // without Shift/Alt/Ctrl
 	case 64, 65: // the wheel
@@ -93,7 +114,11 @@ func (u *ui) mouseEvent(seq string) {
 		}
 		switch {
 		case inLogs:
-			u.scrollRows(d, true)
+			if h.sideLogsY0 > 0 && y >= h.sideLogsY0 {
+				u.scrollSong(d) // wheel on the song list box (bottom) scrolls songs
+			} else {
+				u.scrollRows(d, true) // wheel on the logs box (top) scrolls logs
+			}
 		case u.browse != nil:
 			u.browseMove(-d)
 		case in(h.listY0, h.listN):
@@ -102,7 +127,20 @@ func (u *ui) mouseEvent(seq string) {
 			u.scrollRows(d, false)
 		}
 	case 0: // left button
-		if inLogs || x < h.mainX0 || x >= h.mainX1 {
+		if inLogs {
+			// Click on a song row plays it.
+			if h.songN > 0 && y >= h.songY0 && y < h.songY0+h.songN {
+				i := h.songTop + (y - h.songY0)
+				u.mu.Lock()
+				rows := u.songList
+				u.mu.Unlock()
+				if i >= 0 && i < len(rows) && rows[i].Run != "" {
+					u.cfg.Submit(rows[i].Run)
+				}
+			}
+			return
+		}
+		if x < h.mainX0 || x >= h.mainX1 {
 			return
 		}
 		col := x - h.mainX0

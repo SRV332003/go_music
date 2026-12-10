@@ -119,13 +119,13 @@ func TestGeometryFitsTheScreen(t *testing.T) {
 			for _, logs := range []bool{false, true} {
 				g := geometryFor(sz, pct, logs)
 				total := g.mainW
-				if g.logsW > 0 {
-					total += 1 + g.logsW
+				if g.sideW > 0 {
+					total += 1 + g.sideW
 				}
 				if g.x < 0 || g.x+total > sz.w || g.y < 0 || g.y+g.h > sz.h {
 					t.Fatalf("%v at %d%% logs=%v: %+v does not fit", sz, pct, logs, g)
 				}
-				if g.mainW < min(MinCols, sz.w)*(100-LogsPercent)/100-1 {
+				if g.mainW < min(MinCols, sz.w)*(100-SidePercent)/100-1 {
 					t.Fatalf("%v at %d%% logs=%v: main box only %d columns", sz, pct, logs, g.mainW)
 				}
 			}

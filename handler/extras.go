@@ -172,6 +172,15 @@ func libraryRows(filter string) []tui.Row {
 	return rows
 }
 
+// songList returns library rows for the persistent song list in the center box.
+// Called on every UI tick; must be fast.
+func songList(w, h int) []tui.Row {
+	if filemanager.LenFiles() == 0 {
+		return nil
+	}
+	return libraryRows("")
+}
+
 // ago says how long ago t was, briefly: "now", "5m", "3h", "2d", "4w",
 // "6mo"; "never" for a zero time.
 func ago(t, now time.Time) string {

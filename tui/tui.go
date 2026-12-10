@@ -91,22 +91,24 @@ type Config struct {
 	// status line does not (the panel says what is playing). It is called
 	// on every tick (about 12 times a second) outside the UI's lock, so it
 	// may lock the app's own state.
-	Panel func(w, h int) []string
-	Click func(c Click) // a click on the panel or the status line
+	Panel    func(w, h int) []string
+	SongList func(w, h int) []Row // rows shown in the center when the right side is visible
+	Click    func(c Click)        // a click on the panel or the status line
 }
 
-// Sizes of the boxes. Together they take the width percent of the
-// terminal's width (DefaultWidth unless set; MinWidth to MaxWidth), but
-// never fewer than MinCols columns when the terminal has them, and its whole
-// height but a line above and below. The logs box takes LogsPercent of that
-// when it is at least LogsMinTotal columns.
+// Sizes of the boxes. The boxes take the width percent of the terminal's
+// width (DefaultWidth unless set; MinWidth to MaxWidth), but never fewer than
+// MinCols columns. When the logs strip is shown it appears below the main box,
+// taking LogsHeightPercent of the usable terminal height (at least LogsMinHeight
+// rows), with the main box getting the rest.
 const (
-	DefaultWidth = 80
-	MinWidth     = 20
-	MaxWidth     = 100
-	MinCols      = 40
-	LogsPercent  = 35
-	LogsMinTotal = 90
+	DefaultWidth  = 80
+	MinWidth      = 20
+	MaxWidth      = 100
+	MinCols       = 40
+	SidePercent   = 35 // right column takes this % of the total box width
+	SideMinTotal  = 90 // minimum total box columns to show the right column
+	SideMinHeight = 5  // minimum rows for each of the two right-column boxes
 )
 
 const (
@@ -140,10 +142,13 @@ type ui struct {
 	flash               string   // a short note on the main box's bottom border
 	flashUntil          time.Time
 	panel               []string // the panel's lines, from Config.Panel at the last tick
+	songList            []Row    // the song list rows, from Config.SongList at the last tick
+	hoverSong           int      // absolute index of the hovered song row; -1 = none
 	mouse               bool
 	hit                 hitMap // where things were drawn, for mouse clicks
 	browse              *browser
 	scroll, logScroll   int       // rows scrolled up from the newest
+	songScroll          int       // rows scrolled down in the song list (0 = top/most-recent)
 	widthPct            int       // the width set with SetWidth
 	previewPct          int       // a width shown instead until cleared (PreviewWidth); 0 means none
 	widthNoteUntil      time.Time // show the width on the main box's border until then
@@ -186,7 +191,7 @@ type busy struct {
 	cancel func()
 }
 
-var u = &ui{posts: make(chan func(), 256)}
+var u = &ui{posts: make(chan func(), 256), hoverSong: -1}
 
 // Job is a long task shown as a line above the status line.
 type Job struct {
@@ -330,7 +335,7 @@ func write(s string) {
 	u.partial, added = appendLines(&u.out, u.partial, s, maxOut)
 	u.outBase += n + len(added) - len(u.out) // lines dropped from the front
 	if u.scroll > 0 {                        // keep the scrolled view where it is
-		u.scroll += wrappedRows(added, u.mainContentWidth())
+		u.scroll += wrappedRows(added, u.outContentWidth())
 	}
 	u.redrawLocked()
 }
@@ -570,7 +575,7 @@ func (j *Job) Done() {
 func SetWidth(percent int) {
 	u.mu.Lock()
 	u.widthPct = clampWidth(percent)
-	u.scroll, u.logScroll = 0, 0
+	u.scroll, u.logScroll, u.songScroll = 0, 0, 0
 	u.widthNoteUntil = time.Now().Add(1500 * time.Millisecond)
 	u.redrawLocked()
 	u.mu.Unlock()
@@ -645,16 +650,17 @@ func ContentWidth() int {
 	if !u.active {
 		return termSize().w
 	}
-	return u.mainContentWidth()
+	return u.outContentWidth()
 }
 
-// refreshStatus asks the app for the status line and the panel, and
-// redraws when they changed, a spinner or job is showing, or the terminal
+// refreshStatus asks the app for the status line, the panel and the song list,
+// and redraws when they changed, a spinner or job is showing, or the terminal
 // was resized. The app is called without the lock held.
 func (u *ui) refreshStatus() {
 	u.mu.Lock()
 	cw := u.mainContentWidth()
 	ph := u.panelRoom()
+	slH := u.songListRoom()
 	u.mu.Unlock()
 	st := Clean(u.cfg.Status(cw))
 	var panel []string
@@ -667,14 +673,19 @@ func (u *ui) refreshStatus() {
 			panel[i] = Clean(panel[i])
 		}
 	}
+	var songList []Row
+	if u.cfg.SongList != nil && slH > 0 {
+		songList = u.cfg.SongList(cw, slH)
+	}
 	u.mu.Lock()
 	sz := termSize()
 	now := time.Now()
 	noteDone := !u.widthNoteUntil.IsZero() && now.After(u.widthNoteUntil)
 	flashDone := u.flash != "" && now.After(u.flashUntil)
 	panelChanged := strings.Join(panel, "\n") != strings.Join(u.panel, "\n")
-	if st != u.status || panelChanged || u.busy != nil || len(u.jobs) > 0 || sz.w != u.lastW || sz.h != u.lastH || noteDone || flashDone {
-		u.status, u.panel = st, panel
+	songListChanged := slKey(songList) != slKey(u.songList)
+	if st != u.status || panelChanged || songListChanged || u.busy != nil || len(u.jobs) > 0 || sz.w != u.lastW || sz.h != u.lastH || noteDone || flashDone {
+		u.status, u.panel, u.songList = st, panel, songList
 		if noteDone {
 			u.widthNoteUntil = time.Time{}
 		}
@@ -708,6 +719,37 @@ func (u *ui) panelRoom() int {
 	return room
 }
 
+// songListRoom is how many rows of song list the center can hold when the right
+// side is visible. 0 means no room or no right side. Call with u.mu held.
+func (u *ui) songListRoom() int {
+	if !u.active || u.cfg.SongList == nil {
+		return 0
+	}
+	g := u.geometry()
+	if g.sideW == 0 {
+		return 0
+	}
+	inner := g.h - 2
+	lines, _, _ := u.frame(g.mainW-4, inner)
+	blank := 0
+	if inner > len(lines) {
+		blank = 1
+	}
+	return max(0, inner-len(lines)-blank)
+}
+
+// slKey is a cheap fingerprint of song list rows for change detection.
+func slKey(rows []Row) string {
+	var sb strings.Builder
+	for _, r := range rows {
+		sb.WriteString(r.Name)
+		sb.WriteByte('\x1f')
+		sb.WriteString(r.Meta)
+		sb.WriteByte('\n')
+	}
+	return sb.String()
+}
+
 func (u *ui) redraw() {
 	u.mu.Lock()
 	u.redrawLocked()
@@ -732,6 +774,14 @@ func (u *ui) scrollRows(n int, logs bool) {
 		u.scroll = max(0, u.scroll+n)
 	}
 	u.redrawLocked() // the renderer clamps the scroll to the content
+}
+
+// scrollSong scrolls the song list box by n rows (positive = older songs).
+func (u *ui) scrollSong(n int) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.songScroll = max(0, u.songScroll+n)
+	u.redrawLocked()
 }
 
 func expandTabs(s string) string {

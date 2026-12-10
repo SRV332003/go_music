@@ -18,11 +18,13 @@ func termSize() size {
 	return size{80, 24}
 }
 
-// geometry is where the boxes go. Widths and heights include the borders;
-// logsW is 0 when the logs box is not shown.
+// geometry is where the boxes go. Widths and heights include the borders.
+// sideW is 0 when the right side is not shown. When sideW > 0 there are two
+// stacked boxes in the right column: an output box (height outH) on top and a
+// logs box (height h - outH) below.
 type geometry struct {
 	x, y, mainW, h int
-	logsW          int
+	sideW, outH    int // right column width and output box height; 0 when hidden
 }
 
 // The smallest screen that holds the layout intact: the main box's borders
@@ -44,13 +46,14 @@ func geometryFor(sz size, pct int, showLogs bool) geometry {
 	total := boxCols(sz.w, pct)
 	g.h = sz.h - 2
 	g.mainW = total
-	if showLogs && total >= LogsMinTotal {
-		g.logsW = total * LogsPercent / 100
-		g.mainW = total - g.logsW - 1
+	if showLogs && total >= SideMinTotal && g.h >= 2*SideMinHeight {
+		g.sideW = total * SidePercent / 100
+		g.mainW = total - g.sideW - 1
+		g.outH = (g.h + 1) / 2 // output gets the larger half on odd heights
 	}
 	group := g.mainW
-	if g.logsW > 0 {
-		group += 1 + g.logsW
+	if g.sideW > 0 {
+		group += 1 + g.sideW
 	}
 	g.x = (sz.w - group) / 2
 	g.y = (sz.h - g.h) / 2
@@ -74,7 +77,17 @@ func widthFloor(w int) int {
 
 func (u *ui) mainContentWidth() int { return max(10, u.geometry().mainW-4) }
 
-func (u *ui) logsContentWidth() int { return max(10, u.geometry().logsW-4) }
+func (u *ui) logsContentWidth() int { return max(10, u.geometry().sideW-4) }
+
+// outContentWidth is the content width of the output box: the right column
+// when it is shown, the main box otherwise.
+func (u *ui) outContentWidth() int {
+	g := u.geometry()
+	if g.sideW > 0 {
+		return max(10, g.sideW-4)
+	}
+	return max(10, g.mainW-4)
+}
 
 // tail is the n rows of lines (wrapped to w) that end scroll rows before the
 // newest one, top-aligned when there are fewer. It returns the scroll it
@@ -197,7 +210,7 @@ func (u *ui) redrawLocked() {
 	if u.previewPct != 0 || !u.widthNoteUntil.IsZero() {
 		widthNote = Muted.Sprintf("width %d%%", u.shownWidth())
 		if u.shownWidth() < widthFloor(sz.w) {
-			widthNote = Muted.Sprintf("width %d cols (min)", g.mainW+g.logsW)
+			widthNote = Muted.Sprintf("width %d cols (min)", g.mainW+g.sideW)
 		} else if u.shownWidth() == widthFloor(sz.w) && u.shownWidth() > MinWidth {
 			widthNote += Muted.Sprint(" (min)")
 		}
@@ -262,27 +275,65 @@ func (u *ui) redrawLocked() {
 		}
 	}
 
-	// The logs box.
-	var logs []string
-	if g.logsW > 0 {
-		lw := g.logsW - 4
-		rows, lused, lmore := tail(u.logs, lw, inner, u.logScroll)
-		u.logScroll = lused
-		lnote := ""
+	// The right column: output box (top) and logs box (bottom), stacked.
+	var side []string
+	if g.sideW > 0 {
+		sw := g.sideW - 4
+
+		// Logs box (top).
+		logsInner := g.outH - 2
+		logRows, logUsed, logMore := tail(u.logs, sw, logsInner, u.logScroll)
+		u.logScroll = logUsed
+		logNote := ""
 		if u.logScroll > 0 {
-			lnote = Muted.Sprintf("↓ %d newer", u.logScroll)
-		} else if lmore {
-			lnote = Dim.Sprint("alt+pgup ↑")
+			logNote = Muted.Sprintf("↓ %d newer", u.logScroll)
+		} else if logMore {
+			logNote = Dim.Sprint("alt+pgup ↑")
 			if u.mouse {
-				lnote = Dim.Sprint("scroll ↑")
+				logNote = Dim.Sprint("scroll ↑")
 			}
 		}
-		logs = append(logs, border("", "", g.logsW, true, Muted.Sprint("logs"), ""))
-		for _, l := range rows {
-			logs = append(logs, boxRow(l, g.logsW))
+		side = append(side, border("", "", g.sideW, true, Muted.Sprint("logs"), ""))
+		for _, l := range logRows {
+			side = append(side, boxRow(l, g.sideW))
 		}
-		logs = append(logs, border("", "", g.logsW, false, "", lnote))
-		h.logsX0, h.logsX1 = g.x+g.mainW+1, g.x+g.mainW+1+g.logsW
+		for len(side) < g.outH-1 {
+			side = append(side, boxRow("", g.sideW))
+		}
+		side = append(side, border("", "", g.sideW, false, "", logNote))
+
+		// Song list box (bottom).
+		songsH := g.h - g.outH
+		songInner := songsH - 2
+		songs := u.songList
+		total := len(songs)
+		if u.songScroll > max(0, total-songInner) {
+			u.songScroll = max(0, total-songInner)
+		}
+		start, end := u.songScroll, min(u.songScroll+songInner, total)
+		hoverIdx := -1
+		if u.hoverSong >= start && u.hoverSong < end {
+			hoverIdx = u.hoverSong - start
+		}
+		drawn := drawRows(songs[start:end], hoverIdx, sw)
+		songNote := ""
+		if u.songScroll > 0 {
+			songNote = Muted.Sprintf("↑ %d newer · scroll", u.songScroll)
+		} else if total > songInner {
+			songNote = Dim.Sprint("scroll ↓")
+		}
+		side = append(side, border("", "", g.sideW, true, Muted.Sprint("songs"), ""))
+		for _, l := range drawn {
+			side = append(side, boxRow(l, g.sideW))
+		}
+		for len(side) < g.h-1 {
+			side = append(side, boxRow("", g.sideW))
+		}
+		side = append(side, border("", "", g.sideW, false, "", songNote))
+
+		h.logsX0, h.logsX1 = g.x+g.mainW+1, g.x+g.mainW+1+g.sideW
+		h.sideLogsY0 = g.y + g.outH
+		h.songY0, h.songN, h.songTop = g.y+g.outH+1, end-start, start
 	}
 	u.hit = h
 
@@ -292,8 +343,8 @@ func (u *ui) redrawLocked() {
 	for y := range screen {
 		if r := y - g.y; r >= 0 && r < len(main) {
 			screen[y] = pad + main[r]
-			if g.logsW > 0 && r < len(logs) {
-				screen[y] += " " + logs[r]
+			if g.sideW > 0 && r < len(side) {
+				screen[y] += " " + side[r]
 			}
 		}
 	}

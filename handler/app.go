@@ -24,6 +24,7 @@ func Run(version string) {
 	k := func(key, what string) string { return key + tui.Dim.Sprint(" "+what+"   ") }
 	tui.Run(tui.Config{
 		Panel:    panel,
+		SongList: songList,
 		Click:    onClick,
 		Mouse:    mouseOn,
 		Complete: complete,
