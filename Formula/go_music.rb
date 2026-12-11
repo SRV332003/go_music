@@ -5,7 +5,7 @@
 class GoMusic < Formula
   desc "A perfect music companion for you and your Terminal.🔥🔥"
   homepage "https://github.com/srv332003/go_music"
-  version "1.5.0"
+  version "1.6.0"
   license "MIT"
 
   depends_on "ffmpeg" if OS.mac?
@@ -13,8 +13,8 @@ class GoMusic < Formula
   depends_on :macos
 
   if Hardware::CPU.arm?
-    url "https://github.com/SRV332003/go_music/releases/download/v1.5.0/go_music_Darwin_arm64.tar.gz"
-    sha256 "fda3245a3146397a1550310209cfa5a1989fb3a4ed33a776760666360ccad860"
+    url "https://github.com/SRV332003/go_music/releases/download/v1.6.0/go_music_Darwin_arm64.tar.gz"
+    sha256 "410f9a653ff24506350697836d0043886c1c85c841feaa950d5777b420d557c1"
 
     define_method(:install) do
       bin.install "go_music"
