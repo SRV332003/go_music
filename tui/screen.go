@@ -375,7 +375,13 @@ func (u *ui) browseRows(b *browser, w, n int) ([]string, int) {
 	}
 	if len(b.rows) == 0 {
 		if k > 0 {
-			lines = append(lines, Muted.Sprint("  nothing matches"))
+			msg := "nothing matches"
+			if b.cfg.Empty != "" && len(u.buf) == 0 {
+				msg = b.cfg.Empty
+			}
+			for _, l := range Wrap(msg, max(1, w-2)) {
+				lines = append(lines, Muted.Sprint("  "+l))
+			}
 		}
 		b.limit = 0
 	} else {

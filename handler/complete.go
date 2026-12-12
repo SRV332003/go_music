@@ -55,12 +55,16 @@ func completeSearch(q string) ([]tui.Row, string) {
 }
 
 // songRow is a library song as a row: its name, Enter plays
-// it (head + id) and Ctrl+Q (or Alt+Enter) queues it.
+// it (head + id) and Ctrl+Q (or Alt+Enter, or a right click) queues it.
 func songRow(s filemanager.Song, head string) tui.Row {
 	t := filemanager.Title(s.Name)
 	id := strconv.Itoa(s.ID + 1)
+	meta := "#" + id
+	if n := recom.QueuedAt(s.Path); n > 0 {
+		meta = fmt.Sprintf("queued #%d · %s", n, meta)
+	}
 	return tui.Row{
-		Name: t, Meta: "#" + id, Line: t,
+		Name: t, Meta: meta, Line: t,
 		Run: head + id, Echo: "play " + t,
 		Alt: "/queue " + id, AltEcho: "queue " + t,
 	}
@@ -168,15 +172,15 @@ func completeCommand(s string) ([]tui.Row, string) {
 		return rows, ""
 	case "queue":
 		var rows []tui.Row
-		for _, v := range []struct{ name, desc string }{{"clear", "empty the queue"}, {"remove", "take a song out: /queue remove <n>"}} {
+		for _, v := range []struct{ name, desc string }{{"clear", "empty the queue"}, {"remove", "take a song out: /queue remove <n>"}, {"play", "play a queued song now: /queue play <n>"}, {"clear played", "take out the songs the queue has played"}} {
 			if arg != "" && strings.HasPrefix(v.name, strings.ToLower(arg)) {
 				rows = append(rows, tui.Row{Name: v.name, Desc: v.desc, Line: head + v.name})
 			}
 		}
 		if arg == "" {
-			return nil, fmt.Sprintf("a song to add (name or id) · %d queued · alone, list the queue", len(recom.Queue()))
+			return nil, fmt.Sprintf("a song to add (name or id) · %d queued · alone, open the queue to play, remove or reorder", queuedCount())
 		}
-		if _, err := strconv.Atoi(arg); err != nil && !strings.HasPrefix(arg, "remove") {
+		if _, err := strconv.Atoi(arg); err != nil && !strings.HasPrefix(arg, "remove") && !strings.HasPrefix(arg, "play ") {
 			for _, song := range filemanager.Matches(arg, maxSongRows) {
 				r := songRow(song, "/queue ")
 				r.Line, r.Echo = head+strconv.Itoa(song.ID+1), "queue "+filemanager.Title(song.Name)

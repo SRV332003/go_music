@@ -106,6 +106,7 @@ func (u *ui) mouseEvent(seq string) {
 		return
 	}
 	in := func(y0, n int) bool { return n > 0 && y >= y0 && y < y0+n }
+	col := x - h.mainX0
 	switch b &^ (4 | 8 | 16) { // without Shift/Alt/Ctrl
 	case 64, 65: // the wheel
 		d := 3
@@ -143,7 +144,6 @@ func (u *ui) mouseEvent(seq string) {
 		if x < h.mainX0 || x >= h.mainX1 {
 			return
 		}
-		col := x - h.mainX0
 		switch {
 		case u.browse != nil && in(h.browseY0, h.browseN):
 			u.mu.Lock()
@@ -163,6 +163,42 @@ func (u *ui) mouseEvent(seq string) {
 			u.refreshStatus()
 		case h.statusY >= 0 && y == h.statusY && u.cfg.Click != nil:
 			u.cfg.Click(Click{Area: AreaStatus, Col: col, W: h.mainX1 - h.mainX0})
+			u.refreshStatus()
+		}
+	case 2: // right button: a row's other action (queue the song)
+		switch {
+		case inLogs && in(h.songY0, h.songN):
+			i := h.songTop + (y - h.songY0)
+			u.mu.Lock()
+			rows := u.songList
+			u.mu.Unlock()
+			if i >= 0 && i < len(rows) && rows[i].Alt != "" {
+				r := rows[i]
+				echo := r.AltEcho
+				if echo == "" {
+					echo = r.Alt
+				}
+				u.runLine(r.Alt, echo)
+			}
+		case inLogs || x < h.mainX0 || x >= h.mainX1:
+		case u.browse != nil && in(h.browseY0, h.browseN):
+			u.mu.Lock()
+			u.browse.sel = h.browseTop + y - h.browseY0
+			u.mu.Unlock()
+			u.browseRun(true)
+		case in(h.listY0, h.listN):
+			i := h.listTop + y - h.listY0
+			u.mu.Lock()
+			ok := i < len(u.visibleRows())
+			if ok {
+				u.sel = i
+			}
+			u.mu.Unlock()
+			if ok {
+				u.enterAlt()
+			}
+		case in(h.panelY0, h.panelN) && u.cfg.Click != nil:
+			u.cfg.Click(Click{Area: AreaPanel, Row: y - h.panelY0, Col: col, W: h.mainX1 - h.mainX0, Right: true})
 			u.refreshStatus()
 		}
 	}

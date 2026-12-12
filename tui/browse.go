@@ -8,6 +8,13 @@ type BrowseConfig struct {
 	// key, outside the UI's lock.
 	Items func(filter string) []Row
 	Keys  string // key hints under the input box
+	Empty string // shown when there are no rows and nothing is typed; "" for "nothing matches"
+	Sel   int    // the row selected when the list opens
+	// Remove, when set, is what Delete (or Ctrl+X) does to the selected row.
+	Remove func(r Row)
+	// Move, when set, is what Shift+↑/↓ do to the selected row (d is -1 or
+	// 1). It reports whether the row moved; the selection follows it.
+	Move func(r Row, d int) bool
 }
 
 type browser struct {
@@ -19,8 +26,9 @@ type browser struct {
 
 // Browse opens a list in place of the output: typing filters it, ↑/↓ and
 // PgUp/PgDn move, Enter runs the row's Run (and closes the list),
-// Ctrl+Q (or Alt+Enter) runs its Alt (the list stays), Esc closes it. Call it on the
-// UI goroutine (from Submit).
+// Ctrl+Q (or Alt+Enter, or a right click) runs its Alt (the list stays),
+// Delete/Ctrl+X and Shift+↑/↓ call Remove and Move when set, Esc closes
+// it. Call it on the UI goroutine (from Submit).
 func Browse(cfg BrowseConfig) {
 	if u.plain {
 		for _, r := range cfg.Items("") {
@@ -42,6 +50,9 @@ func Browse(cfg BrowseConfig) {
 	u.buf, u.pos, u.pinned = nil, 0, nil
 	u.mu.Unlock()
 	u.refresh()
+	if cfg.Sel > 0 {
+		u.browseMove(cfg.Sel)
+	}
 }
 
 // Browsing reports whether a list opened with Browse is showing.
@@ -103,6 +114,32 @@ func (u *ui) browseRun(alt bool) {
 	u.runLine(run, echo)
 }
 
+// browseEdit removes (d 0) or moves (d ±1) the selected row, with the
+// browser's Remove or Move, then shows the rows again.
+func (u *ui) browseEdit(d int) {
+	u.mu.Lock()
+	b := u.browse
+	if b == nil || b.sel >= len(b.rows) {
+		u.mu.Unlock()
+		return
+	}
+	r := b.rows[b.sel]
+	u.mu.Unlock()
+	switch {
+	case d == 0 && b.cfg.Remove != nil:
+		b.cfg.Remove(r)
+	case d != 0 && b.cfg.Move != nil:
+		if b.cfg.Move(r, d) {
+			u.mu.Lock()
+			b.sel += d
+			u.mu.Unlock()
+		}
+	default:
+		return
+	}
+	u.refreshBrowse()
+}
+
 // refreshBrowse asks for the rows again, keeping the selection.
 func (u *ui) refreshBrowse() {
 	u.mu.Lock()
@@ -142,6 +179,14 @@ func (u *ui) handleBrowse(k key) bool {
 		u.browseMove(-page)
 	case k.esc && k.seq == "[6~":
 		u.browseMove(page)
+	case k.esc && k.seq == "[3~" && u.browse.cfg.Remove != nil: // Delete
+		u.browseEdit(0)
+	case k.ctrl == 0x18 && u.browse.cfg.Remove != nil: // Ctrl+X
+		u.browseEdit(0)
+	case k.esc && (k.seq == "[1;2A" || k.seq == "[a") && u.browse.cfg.Move != nil: // Shift+Up (xterm / rxvt)
+		u.browseEdit(-1)
+	case k.esc && (k.seq == "[1;2B" || k.seq == "[b") && u.browse.cfg.Move != nil:
+		u.browseEdit(1)
 	case k.esc && k.seq == "[Z":
 		u.browseMove(-1)
 	case k.ctrl == '\t':

@@ -45,7 +45,7 @@ func init() {
 		{name: "mode", args: "[random|gsp|mix]", desc: "how the next song is chosen", run: modeCmd},
 		{name: "skip", args: "<sec>", desc: "seek by seconds, negative goes back", run: skipCmd},
 		{name: "ls", desc: "browse the library: type to filter, enter plays, ctrl+q queues", run: libraryCmd},
-		{name: "queue", args: "[id|name|remove <n>|clear]", desc: "songs to play next, before the picks; alone, list them", run: queueCmd},
+		{name: "queue", args: "[id|name|play <n>|remove <n>|clear [played]]", desc: "a list of songs to play in order, before the picks; alone, open it to play, remove or reorder", run: queueCmd},
 		{name: "stats", desc: "your top songs, when you listen, your phase", run: statsCmd},
 		{name: "import", args: "[folder]", desc: "add a folder's songs to the library; alone, rescan all folders", run: importCmd},
 		{name: "forget", args: "<folder>", desc: "remove an imported folder from the library (files stay)", needsArg: true, run: forgetCmd},
@@ -430,7 +430,7 @@ func help() {
 	b.WriteString(k("a link", "download it and play it"))
 	b.WriteString(tui.AccentB.Sprint("Keys") + "\n")
 	b.WriteString(k("enter", "run the highlighted row (or what you typed)"))
-	b.WriteString(k("ctrl+q", "queue the highlighted song (it plays after this one); alt/option+enter too"))
+	b.WriteString(k("ctrl+q", "queue the highlighted song (it plays after this one); alt/option+enter or a right click too; /queue to edit"))
 	b.WriteString(k("tab  →", "complete without running"))
 	b.WriteString(k("↑ ↓", "move in the list"))
 	b.WriteString(k("esc", "close the list, then clear the input"))
@@ -438,7 +438,7 @@ func help() {
 	b.WriteString(k("ctrl+p ctrl+n", "earlier lines you entered"))
 	b.WriteString(k("pgup pgdn", "scroll the output (alt+pgup/pgdn: the logs); or scroll with the trackpad or wheel"))
 	b.WriteString(k("shift+← →", "make the player narrower / wider (saved)"))
-	b.WriteString(k("mouse", "click the progress bar to seek, a row to run it, a recommended song to play it; wheel scrolls"))
+	b.WriteString(k("mouse", "click the progress bar to seek, a row to run it, a song on the card to play it; right-click a song to queue it (on the card's queue: to remove it); wheel scrolls"))
 	b.WriteString(tui.AccentB.Sprint("When the input is empty") + "\n")
 	b.WriteString(k("space", "pause / resume"))
 	b.WriteString(k("← →", "seek 10 seconds"))
