@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SRV332003/go_music/filemanager"
+	"github.com/SRV332003/go_music/player"
 	"github.com/SRV332003/go_music/recom"
 	"github.com/SRV332003/go_music/tui"
 )
@@ -70,31 +71,44 @@ func themeCmd(arg string) {
 	tui.Println("Theme: " + t.Accent.PaintB(t.Name) + ".")
 }
 
-// queueCmd lists the queue, adds a song to it, removes one or clears it.
+// queueCmd opens the queue to edit, adds a song to it, plays one from it,
+// removes one or clears it.
 func queueCmd(arg string) {
 	fields := strings.Fields(arg)
+	place := func() (int, bool) { // the place given after the subcommand
+		if len(fields) != 2 {
+			return 0, false
+		}
+		i, err := strconv.Atoi(strings.TrimPrefix(fields[1], "#"))
+		return i, err == nil
+	}
 	switch {
 	case len(fields) == 0:
-		q := recom.Queue()
-		if len(q) == 0 {
-			tui.Println("The queue is empty. Add songs with /queue <name or id>, or ctrl+q on a song in the list.")
-			return
-		}
-		tui.Println(tui.AccentB.Sprint("Queue") + tui.Muted.Sprintf("  %d songs, played before the next-song picks", len(q)))
-		for i, s := range q {
-			tui.Println(tui.Muted.Sprintf("%3d  ", i+1) + filemanager.Title(s.Name))
-		}
-		tui.Println(tui.Muted.Sprint("/queue remove <n> · /queue clear"))
+		queueEditor()
+	case fields[0] == "clear" && len(fields) == 2 && fields[1] == "played":
+		n := recom.ClearPlayed()
+		say(fmt.Sprintf("Took %d played %s out of the queue.", n, plural(n, "song", "songs")))
 	case fields[0] == "clear":
-		tui.Printf("Cleared %d songs from the queue.\n", recom.ClearQueue())
-	case fields[0] == "remove" && len(fields) == 2:
-		i, err := strconv.Atoi(fields[1])
-		s, ok := recom.Unqueue(i)
-		if err != nil || !ok {
+		n := recom.ClearQueue()
+		say(fmt.Sprintf("Cleared the queue (%d %s).", n, plural(n, "song", "songs")))
+	case fields[0] == "remove":
+		i, ok := place()
+		s, found := recom.Unqueue(i)
+		if !ok || !found {
 			tui.Println("No such place in the queue. Type /queue to see it.")
 			return
 		}
-		tui.Println("Removed from the queue: " + filemanager.Title(s.Name))
+		say(tui.Muted.Sprint("− ") + filemanager.Title(s.Name) + tui.Sep + tui.Dim.Sprint("removed from the queue"))
+	case fields[0] == "play":
+		i, ok := place()
+		s, found := recom.PlayQueued(i)
+		if !ok || !found {
+			tui.Println("No such place in the queue. Type /queue to see it.")
+			return
+		}
+		if err := player.PlayWhy(s, "from the queue"); err != nil {
+			tui.Println("Could not play it:", err)
+		}
 	default:
 		var song filemanager.Song
 		if id, err := strconv.Atoi(arg); err == nil {
@@ -106,15 +120,115 @@ func queueCmd(arg string) {
 			tui.Printf("No song matches %q.\n", arg)
 			return
 		}
-		n := recom.Enqueue(song)
-		msg := tui.Accent.Sprint("≡ ") + filemanager.Title(song.Name) + tui.Sep + tui.Dim.Sprintf("queued #%d", n)
-		if l := tui.TakeEcho(); l != nil {
-			l.Set(msg)
-		} else {
-			tui.AddLine(msg)
-		}
-		tui.Flash(fmt.Sprintf("queued #%d", n))
+		enqueue(song)
 	}
+}
+
+// enqueue adds song to the queue and says so on the "› queue …" line. With
+// nothing playing there is nothing to wait for, so it plays right away
+// (from the queue); a song still to play keeps its place.
+func enqueue(song filemanager.Song) {
+	title := filemanager.Title(song.Name)
+	n, added := recom.Enqueue(song)
+	if player.Now().Song.Path == "" {
+		if s, ok := recom.PlayQueued(n); ok {
+			if err := player.PlayWhy(s, "from the queue"); err != nil {
+				tui.Println("Could not play it:", err)
+			}
+		}
+		return
+	}
+	when := fmt.Sprintf("#%d in the queue", n)
+	if _, at := recom.Queue(); n == at+1 {
+		when = "plays next"
+	}
+	if !added {
+		say(tui.Accent.Sprint("≡ ") + title + tui.Sep + tui.Dim.Sprint("already queued · "+when))
+		tui.Flash("already queued #" + strconv.Itoa(n))
+		return
+	}
+	say(tui.Accent.Sprint("≡ ") + title + tui.Sep + tui.Dim.Sprint("queued · "+when))
+	tui.Flash(fmt.Sprintf("queued #%d · /queue to edit", n))
+}
+
+// say turns the "› …" line of the command running into msg, or prints msg.
+func say(msg string) {
+	if l := tui.TakeEcho(); l != nil {
+		l.Set(msg)
+	} else {
+		tui.AddLine(msg)
+	}
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// queuedCount is how many queued songs are still to play.
+func queuedCount() int {
+	q, at := recom.Queue()
+	return len(q) - at
+}
+
+// queueEditor opens the queue as a list, at the song playing from it:
+// Enter plays a song now (the songs after it follow), Delete (or Ctrl+X)
+// takes it out, Shift+↑/↓ move it.
+func queueEditor() {
+	k := func(key, what string) string { return key + tui.Dim.Sprint(" "+what+"   ") }
+	_, at := recom.Queue()
+	tui.Browse(tui.BrowseConfig{
+		Title: "Queue",
+		Sel:   max(0, at-1),
+		Items: queueRows,
+		Keys:  k("enter", "play now") + k("del/ctrl+x", "remove") + k("shift+↑↓", "move") + k("esc", "close"),
+		Empty: "The queue is empty. Queued songs play in order after the one playing, before the automatic picks, and stay in the list once played. " +
+			"To queue a song, press ctrl+q on it (or right-click it) in the suggestions, /ls or the song list, or type /queue <name>.",
+		Remove: func(r tui.Row) {
+			if s, ok := recom.Unqueue(r.Ref); ok {
+				tui.Flash("removed " + tui.Truncate(filemanager.Title(s.Name), 30))
+			}
+		},
+		Move: func(r tui.Row, d int) bool {
+			return recom.MoveQueued(r.Ref, r.Ref+d) == r.Ref+d
+		},
+	})
+}
+
+// queueRows is the queue for its editor, in order: all of it, or the songs
+// whose names hold every word of filter.
+func queueRows(filter string) []tui.Row {
+	words := strings.Fields(strings.ToLower(filter))
+	var rows []tui.Row
+	q, at := recom.Queue()
+	playing := player.Now().Song.Path
+	for i, s := range q {
+		t := filemanager.Title(s.Name)
+		lt := strings.ToLower(t)
+		keep := true
+		for _, w := range words {
+			keep = keep && strings.Contains(lt, w)
+		}
+		if !keep {
+			continue
+		}
+		meta, desc := fmt.Sprintf("#%d", i+1), ""
+		switch {
+		case i == at-1 && s.Path == playing:
+			desc = "▶ playing"
+		case i < at:
+			desc = "played"
+		case i == at:
+			desc = "next"
+		}
+		rows = append(rows, tui.Row{
+			Name: t, Desc: desc, Meta: meta, Ref: i + 1,
+			Run: fmt.Sprintf("/queue play %d", i+1), Echo: "play " + t,
+		})
+	}
+	return rows
 }
 
 // libraryCmd opens the library as a list to browse and filter.
@@ -127,7 +241,7 @@ func libraryCmd(string) {
 	tui.Browse(tui.BrowseConfig{
 		Title: "Library",
 		Items: libraryRows,
-		Keys:  k("↑↓", "move") + k("enter", "play") + k("ctrl+q", "queue") + k("esc", "close"),
+		Keys:  k("↑↓", "move") + k("enter", "play") + k("ctrl+q/right-click", "queue") + k("esc", "close"),
 	})
 }
 
@@ -150,17 +264,18 @@ func libraryRows(filter string) []tui.Row {
 	} else {
 		songs = filemanager.Matches(filter, filemanager.LenFiles())
 	}
-	queued := map[string]bool{}
-	for _, s := range recom.Queue() {
-		queued[s.Path] = true
+	queued := map[string]int{} // songs still to play
+	q, at := recom.Queue()
+	for i, s := range q[at:] {
+		queued[s.Path] = at + i + 1
 	}
 	now := time.Now()
 	rows := make([]tui.Row, len(songs))
 	for i, s := range songs {
 		t := filemanager.Title(s.Name)
 		meta := ago(s.LastPlayed, now)
-		if queued[s.Path] {
-			meta = "queued · " + meta
+		if n := queued[s.Path]; n > 0 {
+			meta = fmt.Sprintf("queued #%d · %s", n, meta)
 		}
 		id := strconv.Itoa(s.ID + 1)
 		rows[i] = tui.Row{

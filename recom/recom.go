@@ -266,26 +266,27 @@ const ViaQueue = "queue"
 const aheadLen = 3
 
 var (
-	queue      []filemanager.Song // songs the user queued, in order
+	queue      []filemanager.Song // songs the user queued, in order; played ones stay
+	qpos       = -1               // index in queue of the song played last from it; -1 none
 	ahead      []Pick             // songs chosen to follow aheadAfter
 	aheadAfter string             // the song ahead follows
 )
 
-// Next chooses the song to play after current: the first queued song, else
-// the first song chosen ahead (UpNext shows them), else a new choice. It
-// returns an empty Song when the library is empty. It is called from the
-// speaker goroutine.
+// Next chooses the song to play after current: the queue's next song
+// (the queue keeps it: a place marks how far it has played), else the first
+// song chosen ahead (UpNext shows them), else a new choice. It returns an
+// empty Song when the library is empty. It is called from the speaker
+// goroutine.
 func Next(current filemanager.Song) Pick {
 	mu.Lock()
 	defer mu.Unlock()
-	for len(queue) > 0 {
-		s := queue[0]
-		queue = queue[1:]
-		if song, ok := filemanager.SongByPath(s.Path); ok {
+	for qpos+1 < len(queue) {
+		qpos++
+		if song, ok := filemanager.SongByPath(queue[qpos].Path); ok {
 			if aheadAfter == current.Path {
 				aheadAfter = song.Path // what was chosen ahead still follows
 			}
-			log.Printf("recom: next %q from the queue", filemanager.Title(song.Name))
+			log.Printf("recom: next %q from the queue (%d of %d)", filemanager.Title(song.Name), qpos+1, len(queue))
 			return Pick{Song: song, Src: gsp.User, Via: ViaQueue, Label: "queued"}
 		}
 	}
@@ -310,7 +311,7 @@ func UpNext(current filemanager.Song, n int) []Pick {
 	mu.Lock()
 	defer mu.Unlock()
 	var out []Pick
-	for _, s := range queue {
+	for _, s := range upcoming() {
 		out = append(out, Pick{Song: s, Src: gsp.User, Via: ViaQueue, Label: "queued"})
 	}
 	if current.Path != "" {
@@ -343,7 +344,7 @@ func Recommend(current filemanager.Song, n int) []Pick {
 	}
 	taken := map[string]bool{current.Path: true}
 	var qk strings.Builder
-	for _, s := range queue {
+	for _, s := range upcoming() {
 		taken[s.Path] = true
 		qk.WriteString(s.Path + "\x00")
 	}
@@ -395,7 +396,7 @@ func fillAhead(current filemanager.Song) {
 	// avoided while there are others.
 	ctx := append([]string(nil), session...)
 	taken := map[string]bool{current.Path: true}
-	for _, s := range queue {
+	for _, s := range upcoming() {
 		taken[s.Path] = true
 		ctx = append(ctx, s.Path)
 	}
@@ -444,10 +445,28 @@ func choose(current filemanager.Song, ctx []string, avoid, taken map[string]bool
 	return Pick{Song: randomSong(avoid, taken), Src: gsp.Auto, Via: gsp.ViaRandom, Label: "random"}
 }
 
-// Enqueue adds song to the end of the queue and returns its place (1-based).
-func Enqueue(song filemanager.Song) int {
+// upcoming is the queued songs still to play. Call with mu held.
+func upcoming() []filemanager.Song {
+	return queue[qpos+1:]
+}
+
+// Enqueue adds song to the end of the queue and returns its place
+// (1-based). A song still to play is not added twice: it keeps its place,
+// which is returned with added false. A song the queue already played
+// moves to the end, to play again.
+func Enqueue(song filemanager.Song) (pos int, added bool) {
 	mu.Lock()
 	defer mu.Unlock()
+	for i, s := range queue {
+		if s.Path != song.Path {
+			continue
+		}
+		if i > qpos {
+			return i + 1, false
+		}
+		removeAt(i)
+		break
+	}
 	queue = append(queue, song)
 	// A song chosen ahead now plays from the queue: it is not chosen twice.
 	for i, p := range ahead {
@@ -456,14 +475,51 @@ func Enqueue(song filemanager.Song) int {
 			break
 		}
 	}
-	return len(queue)
+	return len(queue), true
 }
 
-// Queue is the songs queued, in order.
-func Queue() []filemanager.Song {
+// removeAt takes queue[i] out, keeping the place: the song after the one
+// played last still plays next. Call with mu held.
+func removeAt(i int) {
+	queue = append(queue[:i:i], queue[i+1:]...)
+	if i <= qpos {
+		qpos--
+	}
+}
+
+// QueuedAt is the place (1-based) of the song at path in the queue when it
+// is still to play, else 0.
+func QueuedAt(path string) int {
 	mu.Lock()
 	defer mu.Unlock()
-	return append([]filemanager.Song(nil), queue...)
+	for i, s := range upcoming() {
+		if s.Path == path {
+			return qpos + 2 + i
+		}
+	}
+	return 0
+}
+
+// Queue is the songs queued, in order, and the place (1-based) of the
+// song played last from it: 0 when none has played. The songs after it
+// are still to play.
+func Queue() ([]filemanager.Song, int) {
+	mu.Lock()
+	defer mu.Unlock()
+	return append([]filemanager.Song(nil), queue...), qpos + 1
+}
+
+// PlayQueued makes the i-th (1-based) queued song the one playing from the
+// queue: the songs after it follow. It returns the song for the caller to
+// play.
+func PlayQueued(i int) (filemanager.Song, bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	if i < 1 || i > len(queue) {
+		return filemanager.Song{}, false
+	}
+	qpos = i - 1
+	return queue[qpos], true
 }
 
 // Unqueue removes the i-th (1-based) queued song and returns it.
@@ -474,8 +530,33 @@ func Unqueue(i int) (filemanager.Song, bool) {
 		return filemanager.Song{}, false
 	}
 	s := queue[i-1]
-	queue = append(queue[:i-1], queue[i:]...)
+	removeAt(i - 1)
 	return s, true
+}
+
+// MoveQueued moves the i-th (1-based) queued song to place to (clamped to
+// the queue) and returns where it went; 0 when there is no i-th song. The
+// song played last stays the one played last, wherever it goes.
+func MoveQueued(i, to int) int {
+	mu.Lock()
+	defer mu.Unlock()
+	if i < 1 || i > len(queue) {
+		return 0
+	}
+	to = max(1, min(len(queue), to))
+	last := ""
+	if qpos >= 0 {
+		last = queue[qpos].Path
+	}
+	s := queue[i-1]
+	queue = append(queue[:i-1:i-1], queue[i:]...)
+	queue = append(queue[:to-1:to-1], append([]filemanager.Song{s}, queue[to-1:]...)...)
+	for j, q := range queue {
+		if q.Path == last {
+			qpos = j
+		}
+	}
+	return to
 }
 
 // ClearQueue empties the queue and returns how many songs it held.
@@ -483,7 +564,20 @@ func ClearQueue() int {
 	mu.Lock()
 	defer mu.Unlock()
 	n := len(queue)
-	queue = nil
+	queue, qpos = nil, -1
+	return n
+}
+
+// ClearPlayed removes the songs the queue has played, except the last
+// one, and returns how many it removed.
+func ClearPlayed() int {
+	mu.Lock()
+	defer mu.Unlock()
+	if qpos <= 0 {
+		return 0
+	}
+	n := qpos
+	queue, qpos = queue[qpos:], 0
 	return n
 }
 

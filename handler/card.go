@@ -45,12 +45,14 @@ var bar struct {
 	statusW  int
 	recsRow  int // the first recommendation row, -1 when none
 	recs     []recom.Pick
+	queueRow int // the first queued song's row, -1 when none
+	queue    []filemanager.Song
 }
 
 // panel is the top of the main box: the now-playing card and the
 // recommendations, fitted into w×h.
 func panel(w, h int) []string {
-	bar.panelRow, bar.recsRow, bar.recs = -1, -1, nil
+	bar.panelRow, bar.recsRow, bar.recs, bar.queueRow, bar.queue = -1, -1, nil, -1, nil
 	st := player.Now()
 	if st.Song.Path == "" {
 		tui.SetTint(nil)
@@ -67,6 +69,9 @@ func panel(w, h int) []string {
 		return nil
 	}
 	lines := card(st, w, cardH)
+	if h >= len(lines)+3 {
+		lines = append(lines, queueLines(w, h-len(lines)-2, len(lines)+1)...)
+	}
 	if recsOn && h >= len(lines)+3 {
 		n := min(recsN, h-len(lines)-2)
 		lines = append(lines, recLines(st, w, n, len(lines)+1)...)
@@ -222,7 +227,7 @@ func recLines(st player.State, w, n, row int) []string {
 	if len(picks) == 0 {
 		return nil
 	}
-	lines := []string{"", spread(tui.Muted.Sprint("RECOMMENDED"), tui.Dim.Sprint("from your listening · click to play"), w)}
+	lines := []string{"", spread(tui.Muted.Sprint("RECOMMENDED"), tui.Dim.Sprint("click plays · right-click queues"), w)}
 	bar.recsRow, bar.recs = row+1, picks
 	for i, p := range picks {
 		mark := map[string]string{gsp.ViaHabit: "◆", gsp.ViaPhase: "◇"}[p.Via]
@@ -230,6 +235,43 @@ func recLines(st player.State, w, n, row int) []string {
 		name := tui.Truncate(filemanager.Title(p.Song.Name), max(8, w/2))
 		s := tui.Dim.Sprintf("%d ", i+1) + tui.Accent.Sprint(mark) + " " + name
 		lines = append(lines, spread(s, tui.Dim.Sprint(p.Label), w))
+	}
+	return lines
+}
+
+// queueMax is how many queued songs the card lists.
+const queueMax = 3
+
+// queueLines lists the songs queued (what plays next, in order): a header
+// and up to n of the songs still to play; nothing when none are. A click plays one now,
+// a right click takes it out. row is the panel row the header goes on.
+func queueLines(w, n, row int) []string {
+	all, at := recom.Queue()
+	q := all[at:] // still to play
+	if len(q) == 0 || n <= 0 {
+		return nil
+	}
+	shown := min(n, queueMax, len(q))
+	right := "click plays · right-click removes · /queue edits"
+	if more := len(q) - shown; more > 0 {
+		right = fmt.Sprintf("+%d more · /queue to see all", more)
+	}
+	if tui.Width(right)+12 > w {
+		right = "/queue"
+	}
+	count := fmt.Sprintf("  %d of %d in the queue", len(q), len(all))
+	if len(q) == len(all) {
+		count = fmt.Sprintf("  %d queued", len(q))
+	}
+	lines := []string{"", spread(tui.Muted.Sprint("UP NEXT")+tui.Dim.Sprint(count), tui.Dim.Sprint(right), w)}
+	bar.queueRow, bar.queue = row+1, q[:shown]
+	for i, s := range q[:shown] {
+		name := tui.Truncate(filemanager.Title(s.Name), max(8, w-12))
+		label := ""
+		if i == 0 {
+			label = "next"
+		}
+		lines = append(lines, spread(tui.Dim.Sprintf("%d ", at+i+1)+tui.Accent.Sprint("≡")+" "+name, tui.Dim.Sprint(label), w))
 	}
 	return lines
 }
@@ -284,16 +326,41 @@ func restingSpectrum(w int) []string {
 	return rows
 }
 
-// onClick seeks when the progress bar is clicked, and plays a recommended
-// song when one is clicked.
+// onClick seeks when the progress bar is clicked, plays a queued or
+// recommended song when one is clicked, and on a right click takes a queued
+// song out or queues a recommended one.
 func onClick(c tui.Click) {
 	switch c.Area {
 	case tui.AreaPanel:
-		if c.Row == bar.panelRow && bar.w > 0 && c.Col >= bar.x0 && c.Col < bar.x0+bar.w {
+		if !c.Right && c.Row == bar.panelRow && bar.w > 0 && c.Col >= bar.x0 && c.Col < bar.x0+bar.w {
 			player.SeekFraction((float64(c.Col-bar.x0) + 0.5) / float64(bar.w))
 			return
 		}
+		if i := c.Row - bar.queueRow; bar.queueRow >= 0 && i >= 0 && i < len(bar.queue) {
+			// The queue may have moved on since the card was drawn: act on
+			// the song clicked, wherever it is now.
+			at := recom.QueuedAt(bar.queue[i].Path)
+			if at == 0 {
+				return
+			}
+			if c.Right {
+				s, _ := recom.Unqueue(at)
+				tui.Flash("removed " + tui.Truncate(filemanager.Title(s.Name), 30))
+			} else if s, ok := recom.PlayQueued(at); ok {
+				player.PlayWhy(s, "from the queue")
+			}
+			return
+		}
 		if i := c.Row - bar.recsRow; bar.recsRow >= 0 && i >= 0 && i < len(bar.recs) {
+			if c.Right {
+				n, added := recom.Enqueue(bar.recs[i].Song)
+				if added {
+					tui.Flash(fmt.Sprintf("queued #%d", n))
+				} else {
+					tui.Flash(fmt.Sprintf("already queued #%d", n))
+				}
+				return
+			}
 			player.Play(bar.recs[i].Song)
 		}
 	case tui.AreaStatus:

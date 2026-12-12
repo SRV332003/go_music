@@ -52,6 +52,7 @@ type Row struct {
 	Red              bool   // draw Name in red (the YouTube row)
 	Alt              string // what Ctrl+Q (or Alt+Enter) runs (e.g. queue the song); "" for nothing
 	AltEcho          string // shown as "› AltEcho" when Alt runs; "" means Alt
+	Ref              int    // the app's own reference for the row (a browser's Remove and Move get it)
 }
 
 // Area is a part of the main box a mouse click can land on.
@@ -68,6 +69,7 @@ type Click struct {
 	Area     Area
 	Row, Col int
 	W        int
+	Right    bool // the right button
 }
 
 // Config connects the UI to the app.

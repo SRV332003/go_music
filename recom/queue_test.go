@@ -47,7 +47,7 @@ func library(t *testing.T, n int) []filemanager.Song {
 // chosen ahead, in order.
 func TestUpNextIsWhatPlays(t *testing.T) {
 	mode = Random
-	defer func() { mode = DefaultMode; queue, ahead, aheadAfter = nil, nil, "" }()
+	defer func() { mode = DefaultMode; queue, qpos, ahead, aheadAfter = nil, -1, nil, "" }()
 	songs := library(t, 12)
 	cur := songs[0]
 	q := songs[5]
@@ -68,7 +68,7 @@ func TestUpNextIsWhatPlays(t *testing.T) {
 // A song queued while it was chosen ahead plays once, from the queue.
 func TestQueuedSongLeavesAhead(t *testing.T) {
 	mode = Random
-	defer func() { mode = DefaultMode; queue, ahead, aheadAfter = nil, nil, "" }()
+	defer func() { mode = DefaultMode; queue, qpos, ahead, aheadAfter = nil, -1, nil, "" }()
 	songs := library(t, 8)
 	up := UpNext(songs[0], 3)
 	Enqueue(up[1].Song)
@@ -85,7 +85,7 @@ func TestQueuedSongLeavesAhead(t *testing.T) {
 // (while others are left).
 func TestAheadAvoidsCurrent(t *testing.T) {
 	mode = Random
-	defer func() { mode = DefaultMode; queue, ahead, aheadAfter = nil, nil, "" }()
+	defer func() { mode = DefaultMode; queue, qpos, ahead, aheadAfter = nil, -1, nil, "" }()
 	songs := library(t, 4)
 	for i := 0; i < 50; i++ {
 		ahead, aheadAfter = nil, ""
@@ -160,5 +160,89 @@ func TestRecommend(t *testing.T) {
 		if before[i].Song.Path != after[i].Song.Path {
 			t.Fatal("recommending changed what plays next")
 		}
+	}
+}
+
+// The queue is a list: playing moves a place through it and keeps the
+// songs; a song still to play is queued once; edits keep the place.
+func TestQueueList(t *testing.T) {
+	defer func() { queue, qpos, ahead, aheadAfter = nil, -1, nil, "" }()
+	songs := library(t, 6)
+	for i, s := range songs[:4] {
+		if n, added := Enqueue(s); n != i+1 || !added {
+			t.Fatalf("Enqueue(%d) = %d, %v", i, n, added)
+		}
+	}
+	if n, added := Enqueue(songs[2]); n != 3 || added {
+		t.Fatalf("Enqueue again = %d, %v; want 3, false", n, added)
+	}
+	want := func(place int, idx ...int) {
+		t.Helper()
+		q, at := Queue()
+		ok := at == place && len(q) == len(idx)
+		for i := 0; ok && i < len(idx); i++ {
+			ok = q[i].Path == songs[idx[i]].Path
+		}
+		if !ok {
+			var got []string
+			for _, s := range q {
+				got = append(got, filepath.Base(s.Path))
+			}
+			t.Fatalf("queue = %v at %d, want songs %v at %d", got, at, idx, place)
+		}
+	}
+	next := func(j int) {
+		t.Helper()
+		if p := Next(songs[5]); p.Song.Path != songs[j].Path || p.Via != ViaQueue {
+			t.Fatalf("Next = %s (%s), want song %d", filepath.Base(p.Song.Path), p.Via, j)
+		}
+	}
+	want(0, 0, 1, 2, 3)
+	next(0)
+	next(1)
+	want(2, 0, 1, 2, 3) // played songs stay
+
+	// A played song queued again moves to the end, to play again.
+	if n, added := Enqueue(songs[0]); n != 4 || !added {
+		t.Fatalf("Enqueue played = %d, %v; want 4, true", n, added)
+	}
+	want(1, 1, 2, 3, 0)
+
+	// Moving keeps the place on the song played last.
+	if to := MoveQueued(4, 1); to != 1 {
+		t.Fatalf("MoveQueued(4, 1) = %d", to)
+	}
+	want(2, 0, 1, 2, 3)
+	MoveQueued(2, 4) // the song played last goes to the end: nothing left after it
+	want(4, 0, 2, 3, 1)
+	MoveQueued(4, 2)
+	want(2, 0, 1, 2, 3)
+
+	// Removing the song played last: the one after it still plays next.
+	if s, ok := Unqueue(2); !ok || s.Path != songs[1].Path {
+		t.Fatalf("Unqueue(2) = %v, %v", s.Path, ok)
+	}
+	want(1, 0, 2, 3)
+	next(2)
+
+	// Playing a queued song jumps there; the rest follows.
+	if s, ok := PlayQueued(1); !ok || s.Path != songs[0].Path {
+		t.Fatalf("PlayQueued(1) = %v, %v", s.Path, ok)
+	}
+	next(2)
+	next(3)
+	if p := Next(songs[5]); p.Via == ViaQueue {
+		t.Fatalf("after the queue's end Next = %+v, want a pick", p)
+	}
+	want(3, 0, 2, 3)
+	if UpNext(songs[5], 1)[0].Via == ViaQueue {
+		t.Fatal("UpNext should not list played queue songs")
+	}
+	if n := ClearPlayed(); n != 2 {
+		t.Fatalf("ClearPlayed = %d, want 2", n)
+	}
+	want(1, 3)
+	if MoveQueued(5, 1) != 0 || MoveQueued(0, 1) != 0 {
+		t.Fatal("MoveQueued of no song should be 0")
 	}
 }
