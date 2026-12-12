@@ -14,6 +14,9 @@ import (
 func library(t *testing.T, n int) []filemanager.Song {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// Cleanups run last-first: save while HOME is still the temp folder, so
+	// the background saver has nothing left to write into the real library.
+	t.Cleanup(filemanager.Flush)
 	dir := filepath.Join(home, "songs")
 	os.MkdirAll(dir, 0o777)
 	var paths []string
