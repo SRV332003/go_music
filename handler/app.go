@@ -19,6 +19,7 @@ import (
 // Run runs the terminal UI until the player exits.
 func Run(version string) {
 	startMediaKeys()
+	startUpdates(ReleaseVersion)
 	loadLook()
 	mouseOn = loadSetting("mouse", "on") == "on"
 	k := func(key, what string) string { return key + tui.Dim.Sprint(" "+what+"   ") }

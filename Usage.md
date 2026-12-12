@@ -5,6 +5,9 @@ Welcome to the Go Music App! This guide will help you navigate through the app u
 ## Version
 Run `go_music --version` (or `-v`) to see which version is installed.
 
+### Updates
+A release build keeps itself up to date. Once a day, in the background while it plays, it asks GitHub for the latest release, and when there is a newer one it installs it the way the player was installed: with `brew upgrade go_music` for a Homebrew install, or, for a release binary copied to a folder you can write to, by downloading the release, checking it against the release's checksums and putting it in place of the binary. The song playing is not interrupted: the new version runs from the next start, and a line says so. When it cannot install the update itself (the Windows installer, say), the line says how to get it. `/update` looks right away; `/update off` turns the automatic updates off (`/update on` back on). Builds made from the source (`go run`, `go install`, `make build`) never update themselves.
+
 ## The Screen
 The player takes over the terminal window (like `htop` or `vim`) and gives it back when you quit. It shows two boxes:
 
@@ -70,6 +73,7 @@ The keyboard's play/pause and next keys, headphone buttons and the system's medi
 - **`/theme [name]`**: the colors: `cyan` (the default, in your terminal's own colors), `warm`, `mono` (greys, no song colors) or `contrast` (easier to read). Alone, it lists them.
 - **`/viz`, `/recs [on|off]`**: show or hide the spectrum and the recommendations.
 - **`/mouse [on|off]`**: mouse support (see [Mouse](#mouse)).
+- **`/update [on|off]`**: look for a new version now and install it; `on`/`off` turns the automatic daily updates on or off (see [Updates](#updates)).
 - **`/clear`**: clear the player's output.
 - **`/help`**: show the keys and commands.
 - **`/quit`**: exit the player.
@@ -106,7 +110,7 @@ The player keeps a library of your songs (their names, paths and when each last 
 At start, songs whose files were deleted are dropped. If an imported folder can't be reached (an unplugged drive), its songs are hidden but kept in the library, and come back the next time the player starts with the folder there (or after `/import`).
 
 ### Where Settings Are Kept
-Everything the player saves is in `~/.go_music`: the library, the listening history, the next song mode, the width, logs, theme, mouse and card settings (`theme`, `mouse`, `viz`, `recs`), and the custom command name. Older versions used `~/.config/dhvani`; the first start of this version moves that folder to `~/.go_music`, and the music folder chosen there with the old `/cd` command is imported.
+Everything the player saves is in `~/.go_music`: the library, the listening history, the next song mode, the width, logs, theme, mouse and card settings (`theme`, `mouse`, `viz`, `recs`), the update setting and when it last looked for one (`auto_update`, `update_checked`), and the custom command name. Older versions used `~/.config/dhvani`; the first start of this version moves that folder to `~/.go_music`, and the music folder chosen there with the old `/cd` command is imported.
 
 # 
 That's all for now. 

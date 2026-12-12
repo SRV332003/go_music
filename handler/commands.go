@@ -57,6 +57,7 @@ func init() {
 		{name: "theme", args: "[name]", desc: "the colors: cyan, warm, mono, contrast", run: themeCmd},
 		{name: "viz", args: "[on|off]", desc: "the spectrum on the now-playing card", run: toggle("viz", &vizOn, "Spectrum", nil)},
 		{name: "recs", args: "[on|off]", desc: "songs your listening history suggests, under the card", run: toggle("recs", &recsOn, "Recommendations", nil)},
+		{name: "update", args: "[on|off]", desc: "look for a new version now; on/off: install new versions automatically (default on)", run: updateCmd},
 		{name: "mouse", args: "[on|off]", desc: "click to seek or play, wheel to scroll (shift/option-drag selects text)", run: toggle("mouse", &mouseOn, "Mouse", tui.SetMouse)},
 		{name: "clear", desc: "clear the output", run: func(string) { tui.Clear() }},
 		{name: "help", desc: "show what you can do", run: func(string) { help() }},
