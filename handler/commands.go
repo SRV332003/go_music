@@ -56,7 +56,7 @@ func init() {
 		{name: "logs", args: "[on|off]", desc: "show or hide the logs box", run: logsCmd},
 		{name: "theme", args: "[name]", desc: "the colors: cyan, warm, mono, contrast", run: themeCmd},
 		{name: "viz", args: "[on|off]", desc: "the spectrum on the now-playing card", run: toggle("viz", &vizOn, "Spectrum", nil)},
-		{name: "upnext", args: "[on|off]", desc: "the songs coming next, under the card", run: toggle("upnext", &upNextOn, "Up next", nil)},
+		{name: "recs", args: "[on|off]", desc: "songs your listening history suggests, under the card", run: toggle("recs", &recsOn, "Recommendations", nil)},
 		{name: "mouse", args: "[on|off]", desc: "click to seek or play, wheel to scroll (shift/option-drag selects text)", run: toggle("mouse", &mouseOn, "Mouse", tui.SetMouse)},
 		{name: "clear", desc: "clear the output", run: func(string) { tui.Clear() }},
 		{name: "help", desc: "show what you can do", run: func(string) { help() }},
@@ -438,7 +438,7 @@ func help() {
 	b.WriteString(k("ctrl+p ctrl+n", "earlier lines you entered"))
 	b.WriteString(k("pgup pgdn", "scroll the output (alt+pgup/pgdn: the logs); or scroll with the trackpad or wheel"))
 	b.WriteString(k("shift+← →", "make the player narrower / wider (saved)"))
-	b.WriteString(k("mouse", "click the progress bar to seek, a row to run it, an up-next song to play it; wheel scrolls"))
+	b.WriteString(k("mouse", "click the progress bar to seek, a row to run it, a recommended song to play it; wheel scrolls"))
 	b.WriteString(tui.AccentB.Sprint("When the input is empty") + "\n")
 	b.WriteString(k("space", "pause / resume"))
 	b.WriteString(k("← →", "seek 10 seconds"))

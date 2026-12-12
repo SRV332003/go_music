@@ -388,3 +388,45 @@ func TestRandomPlaysDoNotHidePhases(t *testing.T) {
 	}
 	t.Logf("with half the plays random: %d phases", len(m.Phases))
 }
+
+// Recommend ranks the same way every time, starts with the habit that
+// follows the context, stays in its phase and honors the skip func.
+func TestRecommend(t *testing.T) {
+	m := Build(threePhases(12, true).events)
+	ctx := []string{song(1, 0)}
+	none := func(string) bool { return false }
+	recs := m.Recommend(ctx, 5, none)
+	if len(recs) != 5 {
+		t.Fatalf("got %d recommendations, want 5", len(recs))
+	}
+	if !recs[0].Pattern || recs[0].Song != song(1, 1) {
+		t.Errorf("first recommendation = %+v, want the habit %s", recs[0], song(1, 1))
+	}
+	seen := map[string]bool{}
+	for _, r := range recs {
+		if phaseOfPath(r.Song) != "p1" {
+			t.Errorf("%s is not of the context's phase", r.Song)
+		}
+		if seen[r.Song] {
+			t.Errorf("%s recommended twice", r.Song)
+		}
+		seen[r.Song] = true
+	}
+	for i := 0; i < 20; i++ {
+		again := m.Recommend(ctx, 5, none)
+		for j := range recs {
+			if again[j] != recs[j] {
+				t.Fatalf("recommendations changed between calls: %+v then %+v", recs, again)
+			}
+		}
+	}
+	banned := recs[0].Song
+	for _, r := range m.Recommend(ctx, 5, func(s string) bool { return s == banned }) {
+		if r.Song == banned {
+			t.Fatal("recommended a song the skip func excludes")
+		}
+	}
+	if got := Build(nil).Recommend(ctx, 3, none); got != nil {
+		t.Errorf("empty history recommended %+v", got)
+	}
+}

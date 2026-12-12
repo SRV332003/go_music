@@ -19,7 +19,7 @@ func loadLook() {
 		tui.SetTheme(t)
 	}
 	vizOn = loadSetting("viz", "on") == "on"
-	upNextOn = loadSetting("upnext", "on") == "on"
+	recsOn = loadSetting("recs", "on") == "on"
 }
 
 func onOff(b bool) string { return map[bool]string{true: "on", false: "off"}[b] }
