@@ -20,7 +20,7 @@ The boxes take 80% of the terminal's width (and its full height) by default. Cha
 On a short terminal the input box always stays whole: the list of suggestions shows fewer rows first, then the download lines, then the status line. A terminal smaller than 20 × 5 shows only a note asking for a bigger one.
 
 ## What You Type
-- **A song name**: the list shows matching songs of your library. Press `Enter` to play the highlighted one. The last row, **Search YouTube for "…"**, searches YouTube; its results (with channel, views and length; videos over 15 minutes, likely mixes or loops, are marked `long`) then replace the list, and `Enter` downloads and plays one.
+- **A song name**: the list shows matching songs of your library. Press `Enter` to play the highlighted one. Next comes **Search YouTube for "…"**, which searches YouTube, and below it YouTube's own search suggestions for what you typed (marked `⌕`, they appear once you pause typing): `Tab` puts one in the input to refine it, `Enter` searches YouTube for it. Search results (with channel, views and length; videos over 15 minutes, likely mixes or loops, are marked `long`) then replace the list, and `Enter` downloads and plays one.
 - **`/`**: the commands. Keep typing to narrow the list (`/n` → `/next`); arguments are suggested too (`/mode ` lists `mix`, `gsp`, `random`; `/import ` lists folders; `/play sha` lists songs).
 - **A YouTube link**: downloads it and plays it.
 
@@ -70,6 +70,7 @@ The keyboard's play/pause and next keys, headphone buttons and the system's medi
 - **`/theme [name]`**: the colors: `cyan` (the default, in your terminal's own colors), `warm`, `mono` (greys, no song colors) or `contrast` (easier to read). Alone, it lists them.
 - **`/viz`, `/upnext [on|off]`**: show or hide the spectrum and the up-next list.
 - **`/mouse [on|off]`**: mouse support (see [Mouse](#mouse)).
+- **`/suggest [on|off]`**: YouTube's search suggestions while you type. They come from Google's suggestion service, so what you type in the search box is sent to Google; turn them off to keep it local.
 - **`/clear`**: clear the player's output.
 - **`/help`**: show the keys and commands.
 - **`/quit`**: exit the player.
@@ -106,7 +107,7 @@ The player keeps a library of your songs (their names, paths and when each last 
 At start, songs whose files were deleted are dropped. If an imported folder can't be reached (an unplugged drive), its songs are hidden but kept in the library, and come back the next time the player starts with the folder there (or after `/import`).
 
 ### Where Settings Are Kept
-Everything the player saves is in `~/.go_music`: the library, the listening history, the next song mode, the width, logs, theme, mouse and card settings (`theme`, `mouse`, `viz`, `upnext`), and the custom command name. Older versions used `~/.config/dhvani`; the first start of this version moves that folder to `~/.go_music`, and the music folder chosen there with the old `/cd` command is imported.
+Everything the player saves is in `~/.go_music`: the library, the listening history, the next song mode, the width, logs, theme, mouse and card settings (`theme`, `mouse`, `viz`, `upnext`, `suggest`), and the custom command name. Older versions used `~/.config/dhvani`; the first start of this version moves that folder to `~/.go_music`, and the music folder chosen there with the old `/cd` command is imported.
 
 # 
 That's all for now. 

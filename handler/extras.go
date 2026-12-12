@@ -20,6 +20,7 @@ func loadLook() {
 	}
 	vizOn = loadSetting("viz", "on") == "on"
 	upNextOn = loadSetting("upnext", "on") == "on"
+	suggestOn = loadSetting("suggest", "on") == "on"
 }
 
 func onOff(b bool) string { return map[bool]string{true: "on", false: "off"}[b] }

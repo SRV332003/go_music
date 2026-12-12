@@ -388,7 +388,12 @@ func (u *ui) runLine(run, echo string) {
 
 // refresh asks the app for the suggestions of the current input (or the
 // browser's rows) and redraws.
-func (u *ui) refresh() {
+func (u *ui) refresh() { u.refreshRows(false) }
+
+// refreshRows is refresh; with keep (rows that changed without a key, see
+// Refresh) the selected row stays selected and a list hidden with Esc stays
+// hidden.
+func (u *ui) refreshRows(keep bool) {
 	input := string(u.buf)
 	if b := u.browse; b != nil {
 		rows := b.cfg.Items(input)
@@ -410,7 +415,41 @@ func (u *ui) refresh() {
 	if u.pinned != nil && input != u.pinnedInput {
 		u.pinned = nil
 	}
-	u.rows, u.hint, u.sel, u.top, u.hidden = rows, hint, 0, 0, false
+	if keep {
+		sel := 0
+		if u.sel < len(u.rows) {
+			cur := u.rows[u.sel]
+			for i, r := range rows {
+				if r.Run == cur.Run && r.Line == cur.Line {
+					sel = i
+					break
+				}
+			}
+		}
+		limit := maxRows
+		if u.rowLimit > 0 {
+			limit = u.rowLimit
+		}
+		top := min(u.top, sel)
+		if sel >= top+limit {
+			top = sel - limit + 1
+		}
+		u.rows, u.hint, u.sel, u.top = rows, hint, sel, top
+	} else {
+		u.rows, u.hint, u.sel, u.top, u.hidden = rows, hint, 0, 0, false
+	}
 	u.redrawLocked()
 	u.mu.Unlock()
+}
+
+// Refresh asks Config.Complete again for the current input, keeping the
+// selected row, for suggestions that arrive after the key that asked for
+// them (YouTube's, from the network). Safe from any goroutine.
+func Refresh() {
+	Post(func() {
+		if u.plain || u.browse != nil {
+			return
+		}
+		u.refreshRows(true)
+	})
 }
