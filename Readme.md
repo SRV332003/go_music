@@ -15,7 +15,7 @@ Keep `yt-dlp` up to date. YouTube changes often break older versions. Use `yt-dl
 brew tap SRV332003/go_music https://github.com/SRV332003/go_music
 brew install go_music
 ```
-To upgrade later:
+The player updates itself (once a day, in the background; `/update off` stops that). To upgrade by hand:
 ```bash
 brew update && brew upgrade go_music
 ```

@@ -101,6 +101,7 @@ func main() {
 
 	// macOS delivers media keys only to a Cocoa run loop on the main
 	// thread, so the UI runs on another goroutine.
+	handler.ReleaseVersion = version
 	mediakeys.RunMain(func() { handler.Run(shortVersion()) })
 }
 
