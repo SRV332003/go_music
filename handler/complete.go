@@ -153,8 +153,8 @@ func completeCommand(s string) ([]tui.Row, string) {
 			}
 		}
 		return rows, ""
-	case "viz", "upnext", "mouse":
-		cur := map[string]bool{"viz": vizOn, "upnext": upNextOn, "mouse": mouseOn}[c.name]
+	case "viz", "recs", "mouse":
+		cur := map[string]bool{"viz": vizOn, "recs": recsOn, "mouse": mouseOn}[c.name]
 		var rows []tui.Row
 		for _, v := range []string{"on", "off"} {
 			if strings.HasPrefix(v, strings.ToLower(arg)) {

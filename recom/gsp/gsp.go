@@ -545,7 +545,18 @@ func (m *Model) Predict(recent []string, skip func(string) bool, rng *rand.Rand)
 	if p == nil {
 		return "", Reason{}
 	}
+	if song := pick(p.patternScores(recent), skip, rng); song != "" {
+		return song, Reason{Phase: p.ID, Pattern: true}
+	}
+	if song := pick(p.songScores(), skip, rng); song != "" {
+		return song, Reason{Phase: p.ID}
+	}
+	return "", Reason{}
+}
 
+// patternScores scores the songs that continue the phase's patterns ending
+// the recent songs, less the skips after the last one.
+func (p *Phase) patternScores(recent []string) map[string]float64 {
 	score := map[string]float64{}
 	for n := 1; n <= min(MaxPatternLen-1, len(recent)); n++ {
 		for song, s := range p.next[key(recent[len(recent)-n:])] {
@@ -558,20 +569,70 @@ func (m *Model) Predict(recent []string, skip func(string) bool, rng *rand.Rand)
 			score[song] -= SkipPenalty * float64(p.penalty[[2]string{last, song}])
 		}
 	}
-	if song := pick(score, skip, rng); song != "" {
-		return song, Reason{Phase: p.ID, Pattern: true}
-	}
+	return score
+}
 
+// songScores scores the phase's songs by how often they were played.
+func (p *Phase) songScores() map[string]float64 {
 	songs := map[string]float64{}
 	for song, c := range p.Songs {
 		if p.Has(song) {
 			songs[song] = float64(c)
 		}
 	}
-	if song := pick(songs, skip, rng); song != "" {
-		return song, Reason{Phase: p.ID}
+	return songs
+}
+
+// Rec is a recommended song and why.
+type Rec struct {
+	Song string
+	Reason
+}
+
+// Recommend ranks up to n songs to play after recent, best first, never
+// one for which skip returns true: the pattern continuations by score,
+// then the phase's most played songs. Unlike Predict it is not random, so
+// the same history gives the same list. It returns nil with no phase.
+func (m *Model) Recommend(recent []string, n int, skip func(string) bool) []Rec {
+	p := m.PhaseOf(recent)
+	if p == nil || n <= 0 {
+		return nil
 	}
-	return "", Reason{}
+	var out []Rec
+	seen := map[string]bool{}
+	for _, part := range []struct {
+		score   map[string]float64
+		pattern bool
+	}{{p.patternScores(recent), true}, {p.songScores(), false}} {
+		for _, song := range ranked(part.score) {
+			if len(out) == n {
+				return out
+			}
+			if seen[song] || skip(song) {
+				continue
+			}
+			seen[song] = true
+			out = append(out, Rec{Song: song, Reason: Reason{Phase: p.ID, Pattern: part.pattern}})
+		}
+	}
+	return out
+}
+
+// ranked is the songs scoring above zero, highest first (ties by name).
+func ranked(score map[string]float64) []string {
+	songs := make([]string, 0, len(score))
+	for song, s := range score {
+		if s > 0 {
+			songs = append(songs, song)
+		}
+	}
+	sort.Slice(songs, func(i, j int) bool {
+		if score[songs[i]] != score[songs[j]] {
+			return score[songs[i]] > score[songs[j]]
+		}
+		return songs[i] < songs[j]
+	})
+	return songs
 }
 
 // pick returns a song with probability proportional to its score, among

@@ -320,6 +320,66 @@ func UpNext(current filemanager.Song, n int) []Pick {
 	return out[:min(n, len(out))]
 }
 
+// recCache keeps the last Recommend answer: the card asks on every tick.
+var recCache struct {
+	key  string
+	recs []Pick
+}
+
+// Recommend is up to n songs the listening history suggests after
+// current, best first: GSP only, never random, and never the song
+// playing or a queued one. Songs played lately come last. They are only
+// suggestions: Next does not play them (unless chosen ahead anyway). It
+// is called from the UI goroutine.
+func Recommend(current filemanager.Song, n int) []Pick {
+	if current.Path == "" || n <= 0 {
+		return nil
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	ctx := append([]string(nil), session...)
+	if len(ctx) == 0 || ctx[len(ctx)-1] != current.Path {
+		ctx = append(ctx, current.Path)
+	}
+	taken := map[string]bool{current.Path: true}
+	var qk strings.Builder
+	for _, s := range queue {
+		taken[s.Path] = true
+		qk.WriteString(s.Path + "\x00")
+	}
+	key := fmt.Sprintf("%s\x01%p\x01%d\x01%d\x01%s", current.Path, model, len(events), n, qk.String())
+	if recCache.key == key {
+		return recCache.recs
+	}
+	lately := map[string]bool{}
+	for _, p := range recent {
+		lately[p] = true
+	}
+	missing := func(p string) bool {
+		_, ok := filemanager.SongByPath(p)
+		return !ok
+	}
+	// Songs not played lately first; then, if the list is short, those.
+	recs := model.Recommend(ctx, n, func(p string) bool { return taken[p] || lately[p] || missing(p) })
+	if len(recs) < n {
+		for _, r := range recs {
+			taken[r.Song] = true
+		}
+		recs = append(recs, model.Recommend(ctx, n-len(recs), func(p string) bool { return taken[p] || missing(p) })...)
+	}
+	var out []Pick
+	for _, r := range recs {
+		song, _ := filemanager.SongByPath(r.Song)
+		if r.Pattern {
+			out = append(out, Pick{Song: song, Src: gsp.User, Via: gsp.ViaHabit, Label: fmt.Sprintf("habit, phase %d", r.Phase)})
+		} else {
+			out = append(out, Pick{Song: song, Src: gsp.User, Via: gsp.ViaPhase, Label: fmt.Sprintf("phase %d", r.Phase)})
+		}
+	}
+	recCache.key, recCache.recs = key, out
+	return out
+}
+
 // fillAhead makes ahead the songs to follow current: kept when it was
 // chosen for it, else chosen again. Call with mu held.
 func fillAhead(current filemanager.Song) {

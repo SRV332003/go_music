@@ -15,10 +15,10 @@ import (
 	"github.com/SRV332003/go_music/viz"
 )
 
-// The card's settings (/viz, /upnext), saved in ~/.go_music.
+// The card's settings (/viz, /recs), saved in ~/.go_music.
 var (
-	vizOn    = true
-	upNextOn = true
+	vizOn  = true
+	recsOn = true
 )
 
 // Sizes of the card.
@@ -26,7 +26,7 @@ const (
 	artCols  = 8 // the cover is scaled this small only to find its color
 	artRows  = 4
 	vizRows  = 3
-	upNextN  = 3
+	recsN    = 3
 	cardFull = 8 // rows of the card with the spectrum (and the cover)
 )
 
@@ -39,18 +39,18 @@ var (
 // bar is where the card's (or the status line's) progress bar was drawn
 // last, so a click on it seeks. Only the UI goroutine uses it.
 var bar struct {
-	panelRow  int // the card row holding the bar, -1 when none
-	x0, w     int // its columns
-	statusX0  int // the status line's bar, w 0 when none
-	statusW   int
-	upNextRow int // the first up-next row, -1 when none
-	upNext    []recom.Pick
+	panelRow int // the card row holding the bar, -1 when none
+	x0, w    int // its columns
+	statusX0 int // the status line's bar, w 0 when none
+	statusW  int
+	recsRow  int // the first recommendation row, -1 when none
+	recs     []recom.Pick
 }
 
-// panel is the top of the main box: the now-playing card and what plays
-// next, fitted into w×h.
+// panel is the top of the main box: the now-playing card and the
+// recommendations, fitted into w×h.
 func panel(w, h int) []string {
-	bar.panelRow, bar.upNextRow, bar.upNext = -1, -1, nil
+	bar.panelRow, bar.recsRow, bar.recs = -1, -1, nil
 	st := player.Now()
 	if st.Song.Path == "" {
 		tui.SetTint(nil)
@@ -67,9 +67,9 @@ func panel(w, h int) []string {
 		return nil
 	}
 	lines := card(st, w, cardH)
-	if upNextOn && h >= len(lines)+3 {
-		n := min(upNextN, h-len(lines)-2)
-		lines = append(lines, upNextLines(st, w, n, len(lines)+1)...)
+	if recsOn && h >= len(lines)+3 {
+		n := min(recsN, h-len(lines)-2)
+		lines = append(lines, recLines(st, w, n, len(lines)+1)...)
 	}
 	return lines
 }
@@ -214,17 +214,18 @@ func spread(left, right string, w int) string {
 	return left + strings.Repeat(" ", w-tui.Width(left)-rw) + right
 }
 
-// upNextLines lists what plays next: a header and n songs. row is the
-// panel row the header goes on.
-func upNextLines(st player.State, w, n, row int) []string {
-	picks := recom.UpNext(st.Song, n)
+// recLines lists the songs the listening history suggests after this
+// one (GSP, never random): a header and up to n songs. They are not what
+// plays next; a click plays one. row is the panel row the header goes on.
+func recLines(st player.State, w, n, row int) []string {
+	picks := recom.Recommend(st.Song, n)
 	if len(picks) == 0 {
 		return nil
 	}
-	lines := []string{"", spread(tui.Muted.Sprint("UP NEXT"), tui.Dim.Sprint("ctrl+q on a song queues it · /queue"), w)}
-	bar.upNextRow, bar.upNext = row+1, picks
+	lines := []string{"", spread(tui.Muted.Sprint("RECOMMENDED"), tui.Dim.Sprint("from your listening · click to play"), w)}
+	bar.recsRow, bar.recs = row+1, picks
 	for i, p := range picks {
-		mark := map[string]string{recom.ViaQueue: "≡", gsp.ViaHabit: "◆", gsp.ViaPhase: "◇", gsp.ViaRandom: "○"}[p.Via]
+		mark := map[string]string{gsp.ViaHabit: "◆", gsp.ViaPhase: "◇"}[p.Via]
 		// Names are cut to half the row, so long ones don't fill it.
 		name := tui.Truncate(filemanager.Title(p.Song.Name), max(8, w/2))
 		s := tui.Dim.Sprintf("%d ", i+1) + tui.Accent.Sprint(mark) + " " + name
@@ -283,8 +284,8 @@ func restingSpectrum(w int) []string {
 	return rows
 }
 
-// onClick seeks when the progress bar is clicked, and plays an up-next song
-// when one is clicked.
+// onClick seeks when the progress bar is clicked, and plays a recommended
+// song when one is clicked.
 func onClick(c tui.Click) {
 	switch c.Area {
 	case tui.AreaPanel:
@@ -292,12 +293,8 @@ func onClick(c tui.Click) {
 			player.SeekFraction((float64(c.Col-bar.x0) + 0.5) / float64(bar.w))
 			return
 		}
-		if i := c.Row - bar.upNextRow; bar.upNextRow >= 0 && i >= 0 && i < len(bar.upNext) {
-			p := bar.upNext[i]
-			if p.Via == recom.ViaQueue {
-				recom.Unqueue(i + 1)
-			}
-			player.Play(p.Song)
+		if i := c.Row - bar.recsRow; bar.recsRow >= 0 && i >= 0 && i < len(bar.recs) {
+			player.Play(bar.recs[i].Song)
 		}
 	case tui.AreaStatus:
 		if bar.statusW > 0 && c.Col >= bar.statusX0 && c.Col < bar.statusX0+bar.statusW {
