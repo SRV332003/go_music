@@ -52,7 +52,7 @@ var (
 	lastEnd time.Time
 	rng     = rand.New(rand.NewSource(time.Now().UnixNano()))
 
-	writes chan gsp.Event
+	writes chan op
 	wrote  chan struct{}
 )
 
@@ -87,7 +87,7 @@ func Load() {
 	mining = true
 	go remine(evs)
 
-	writes, wrote = make(chan gsp.Event, 256), make(chan struct{})
+	writes, wrote = make(chan op, 256), make(chan struct{})
 	go writer(writes, wrote)
 }
 
@@ -117,11 +117,24 @@ func readHistory(path string) (evs []gsp.Event, bad int, err error) {
 }
 
 // writer appends plays to the history file until ch is closed.
-func writer(ch <-chan gsp.Event, done chan<- struct{}) {
+func writer(ch <-chan op, done chan<- struct{}) {
 	defer close(done)
 	var f *os.File
 	failed := false
-	for e := range ch {
+	for o := range ch {
+		if o.from != "" {
+			// The file is written again: close it, and open it again for
+			// the next play.
+			if f != nil {
+				f.Close()
+				f = nil
+			}
+			if err := movePaths(historyFile(), o.from, o.to); err != nil {
+				tui.Println("Could not update the listening history:", err)
+			}
+			continue
+		}
+		e := o.e
 		if f == nil && !failed {
 			var err error
 			if err = os.MkdirAll(filemanager.ConfigDir(), 0777); err == nil {
@@ -211,7 +224,7 @@ func Record(e gsp.Event) {
 	full := false
 	if writes != nil { // nil before Load and after Close
 		select {
-		case writes <- e:
+		case writes <- op{e: e}:
 		default:
 			full = true
 		}
