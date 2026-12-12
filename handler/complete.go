@@ -102,6 +102,8 @@ func completeCommand(s string) ([]tui.Row, string) {
 	switch c.name {
 	case "play":
 		return completePlay(head, arg)
+	case "rename":
+		return completeRename(head, arg)
 	case "mode":
 		cur := string(recom.CurrentMode())
 		var rows []tui.Row

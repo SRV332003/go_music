@@ -1,6 +1,7 @@
 package player
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -177,6 +178,63 @@ func SeekTo(d time.Duration) {
 	if err != nil {
 		tui.Println(err)
 	}
+}
+
+// Rename renames the song file old to new, also while it plays, and then
+// calls moved, which makes the library and the history follow and returns
+// the song as it is now. Both happen under the speaker lock, so no song
+// change can look for the file at its old path in between.
+func Rename(old, new string, moved func() filemanager.Song) error {
+	speaker.Lock()
+	defer speaker.Unlock()
+	playing := seeker != nil && cur.song.Path == old
+	err := os.Rename(old, new)
+	if err != nil && playing {
+		// Windows does not rename a file that is open: close it, rename
+		// it, and open it again where it was.
+		err = renameOpen(old, new)
+	}
+	if err != nil {
+		return err
+	}
+	song := moved()
+	if playing {
+		if song.Path == "" {
+			song = cur.song
+			song.Path, song.Name = new, filepath.Base(new)
+		}
+		cur.song = song
+	}
+	return nil
+}
+
+// renameOpen renames the file playing, closing it first and opening it
+// again at the same place. Call it under the speaker lock.
+func renameOpen(old, new string) error {
+	pos := seeker.Position()
+	seeker.Close()
+	err := os.Rename(old, new)
+	path := new
+	if err != nil {
+		path = old
+	}
+	s, fmtt, oerr := openSong(path)
+	if oerr != nil {
+		// The song cannot go on: end the stream as Next does, so the next
+		// one plays even with loop on.
+		log.Printf("player: could not open %s again: %v", path, oerr)
+		heard.s = beep.Silence(0)
+		nextPressed, nextAt = true, pos
+		return errors.Join(err, oerr)
+	}
+	s.Seek(min(pos, s.Len()))
+	seeker, format = s, fmtt
+	var out beep.Streamer = s
+	if fmtt.SampleRate != speakerRate {
+		out = beep.Resample(4, fmtt.SampleRate, speakerRate, s)
+	}
+	heard.s = out // the same counter: what was heard so far still counts
+	return err
 }
 
 // openSong opens and decodes file without touching the current stream.

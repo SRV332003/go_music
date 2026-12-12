@@ -46,6 +46,7 @@ func init() {
 		{name: "skip", args: "<sec>", desc: "seek by seconds, negative goes back", run: skipCmd},
 		{name: "ls", desc: "browse the library: type to filter, enter plays, ctrl+q queues", run: libraryCmd},
 		{name: "queue", args: "[id|name|play <n>|remove <n>|clear [played]]", desc: "a list of songs to play in order, before the picks; alone, open it to play, remove or reorder", run: queueCmd},
+		{name: "rename", args: "[#id] <new name>", desc: "rename the playing song (or song #id), its file too", needsArg: true, run: renameCmd},
 		{name: "stats", desc: "your top songs, when you listen, your phase", run: statsCmd},
 		{name: "import", args: "[folder]", desc: "add a folder's songs to the library; alone, rescan all folders", run: importCmd},
 		{name: "forget", args: "<folder>", desc: "remove an imported folder from the library (files stay)", needsArg: true, run: forgetCmd},
