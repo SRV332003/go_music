@@ -40,7 +40,8 @@ func complete(input string) ([]tui.Row, string) {
 	return completeSearch(input)
 }
 
-// completeSearch: songs of the library, then a row that searches YouTube.
+// completeSearch: songs of the library, then a row that searches YouTube,
+// then YouTube's suggestions for what is typed.
 func completeSearch(q string) ([]tui.Row, string) {
 	var rows []tui.Row
 	for _, s := range filemanager.Matches(q, maxSongRows) {
@@ -51,6 +52,9 @@ func completeSearch(q string) ([]tui.Row, string) {
 		Name: fmt.Sprintf("Search YouTube for “%s”", query), Meta: "↵", Red: true,
 		Line: q, Run: "/yt " + query, Echo: "search YouTube: " + query,
 	})
+	for _, sug := range suggestions(query) {
+		rows = append(rows, suggestRow(sug))
+	}
 	return rows, ""
 }
 
@@ -159,8 +163,8 @@ func completeCommand(s string) ([]tui.Row, string) {
 			}
 		}
 		return rows, ""
-	case "viz", "recs", "mouse", "update":
-		cur := map[string]bool{"viz": vizOn, "recs": recsOn, "mouse": mouseOn, "update": loadSetting("auto_update", "on") == "on"}[c.name]
+	case "viz", "recs", "mouse", "update", "suggest":
+		cur := map[string]bool{"viz": vizOn, "recs": recsOn, "mouse": mouseOn, "update": loadSetting("auto_update", "on") == "on", "suggest": suggestOn}[c.name]
 		var rows []tui.Row
 		for _, v := range []string{"on", "off"} {
 			if strings.HasPrefix(v, strings.ToLower(arg)) {

@@ -60,6 +60,7 @@ func init() {
 		{name: "recs", args: "[on|off]", desc: "songs your listening history suggests, under the card", run: toggle("recs", &recsOn, "Recommendations", nil)},
 		{name: "update", args: "[on|off]", desc: "look for a new version now; on/off: install new versions automatically (default on)", run: updateCmd},
 		{name: "mouse", args: "[on|off]", desc: "click to seek or play, wheel to scroll (shift/option-drag selects text)", run: toggle("mouse", &mouseOn, "Mouse", tui.SetMouse)},
+		{name: "suggest", args: "[on|off]", desc: "YouTube's search suggestions while typing (sends what you type to Google)", run: toggle("suggest", &suggestOn, "YouTube suggestions", nil)},
 		{name: "clear", desc: "clear the output", run: func(string) { tui.Clear() }},
 		{name: "help", desc: "show what you can do", run: func(string) { help() }},
 		{name: "quit", desc: "exit the player (ctrl+c)", run: func(string) { Quit() }},
@@ -427,7 +428,7 @@ func help() {
 	k := func(key, what string) string { return fmt.Sprintf("  %-14s %s\n", key, tui.Muted.Sprint(what)) }
 	var b strings.Builder
 	b.WriteString(tui.AccentB.Sprint("Type") + "\n")
-	b.WriteString(k("a song name", "search your library; the last row searches YouTube"))
+	b.WriteString(k("a song name", "search your library; then a row that searches YouTube, and YouTube's suggestions"))
 	b.WriteString(k("/", "list the commands"))
 	b.WriteString(k("a link", "download it and play it"))
 	b.WriteString(tui.AccentB.Sprint("Keys") + "\n")
