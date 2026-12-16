@@ -42,6 +42,7 @@ func init() {
 		{name: "pause", desc: "pause or resume (space)", run: func(string) { player.PausePlay() }},
 		{name: "random", desc: "play a random song", run: randomCmd},
 		{name: "loop", desc: "repeat this song", run: loopCmd},
+		{name: "fade", args: "[off|1-12]", desc: "crossfade: seconds a song fades into the next (default 4)", run: fadeCmd},
 		{name: "mode", args: "[random|gsp|mix]", desc: "how the next song is chosen", run: modeCmd},
 		{name: "skip", args: "<sec>", desc: "seek by seconds, negative goes back", run: skipCmd},
 		{name: "ls", desc: "browse the library: type to filter, enter plays, ctrl+q queues", run: libraryCmd},

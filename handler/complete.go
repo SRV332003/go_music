@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/SRV332003/go_music/filemanager"
+	"github.com/SRV332003/go_music/player"
 	"github.com/SRV332003/go_music/recom"
 	"github.com/SRV332003/go_music/tui"
 )
@@ -157,6 +158,23 @@ func completeCommand(s string) ([]tui.Row, string) {
 			if strings.HasPrefix(t.Name, strings.ToLower(arg)) {
 				r := tui.Row{Name: t.Accent.Paint(t.Name), Desc: t.Desc, Line: head + t.Name}
 				if t.Name == cur {
+					r.Meta = "current"
+				}
+				rows = append(rows, r)
+			}
+		}
+		return rows, ""
+	case "fade":
+		cur := fadeName(player.Fade())
+		var rows []tui.Row
+		for _, v := range []string{"off", "2", "4", "6", "8", "12"} {
+			if strings.HasPrefix(v, strings.ToLower(arg)) {
+				desc := "seconds the songs overlap"
+				if v == "off" {
+					desc = "songs change at once"
+				}
+				r := tui.Row{Name: v, Desc: desc, Line: head + v}
+				if v == cur || v+"s" == cur {
 					r.Meta = "current"
 				}
 				rows = append(rows, r)

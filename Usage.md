@@ -58,6 +58,7 @@ The keyboard's play/pause and next keys, headphone buttons and the system's medi
 - **`/pause`**: pause or resume (same as `Space`).
 - **`/random`**: play a random song.
 - **`/loop`**: repeat the current song. Loop is off by default.
+- **`/fade [off|1-12]`**: crossfade, as in Apple Music: when a song plays on to the next one (the queue, a pick), the next one starts that many seconds before the end, fading in while the old one fades out. Songs you pick, `/next` and loop still change at once. On by default, 4 seconds; alone, it shows the setting.
 - **`/mode [random|gsp|mix]`**: how the next song is chosen (see below).
 - **`/skip <seconds>`**: seek by that many seconds; negative goes back.
 - **`/ls`**: browse the library, most recently played first, with when you last played each song and its id. Type to filter, `Up`/`Down` and `PgUp`/`PgDn` to move, `Enter` plays, `Ctrl+Q` (or a right click) queues, `Esc` closes.
@@ -112,7 +113,7 @@ The player keeps a library of your songs (their names, paths and when each last 
 At start, songs whose files were deleted are dropped. If an imported folder can't be reached (an unplugged drive), its songs are hidden but kept in the library, and come back the next time the player starts with the folder there (or after `/import`).
 
 ### Where Settings Are Kept
-Everything the player saves is in `~/.go_music`: the library, the listening history, the next song mode, the width, logs, theme, mouse and card settings (`theme`, `mouse`, `viz`, `recs`, `suggest`), the update setting and when it last looked for one (`auto_update`, `update_checked`), and the custom command name. Older versions used `~/.config/dhvani`; the first start of this version moves that folder to `~/.go_music`, and the music folder chosen there with the old `/cd` command is imported.
+Everything the player saves is in `~/.go_music`: the library, the listening history, the next song mode, the width, logs, theme, mouse and card settings (`theme`, `mouse`, `viz`, `recs`, `suggest`), the crossfade (`fade`), the update setting and when it last looked for one (`auto_update`, `update_checked`), and the custom command name. Older versions used `~/.config/dhvani`; the first start of this version moves that folder to `~/.go_music`, and the music folder chosen there with the old `/cd` command is imported.
 
 # 
 That's all for now. 
