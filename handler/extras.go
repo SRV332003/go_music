@@ -22,6 +22,50 @@ func loadLook() {
 	vizOn = loadSetting("viz", "on") == "on"
 	recsOn = loadSetting("recs", "on") == "on"
 	suggestOn = loadSetting("suggest", "on") == "on"
+	if d, ok := parseFade(loadSetting("fade", "")); ok {
+		player.SetFade(d)
+	}
+}
+
+// parseFade reads a crossfade setting: "off" or seconds (1 to 12).
+func parseFade(s string) (time.Duration, bool) {
+	s = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), "s")
+	if s == "off" || s == "0" {
+		return 0, true
+	}
+	n, err := strconv.ParseFloat(s, 64)
+	if err != nil || n < 1 || n > player.MaxFade.Seconds() {
+		return 0, false
+	}
+	return time.Duration(n * float64(time.Second)), true
+}
+
+// fadeName says a crossfade setting for the user.
+func fadeName(d time.Duration) string {
+	if d <= 0 {
+		return "off"
+	}
+	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64) + "s"
+}
+
+// fadeCmd shows or sets the crossfade between songs.
+func fadeCmd(arg string) {
+	if arg == "" {
+		tui.Printf("Crossfade: %s. /fade <1-%d> sets the seconds, /fade off turns it off.\n", fadeName(player.Fade()), int(player.MaxFade.Seconds()))
+		return
+	}
+	d, ok := parseFade(arg)
+	if !ok {
+		tui.Printf("Usage: /fade [off|1-%d]  (seconds)\n", int(player.MaxFade.Seconds()))
+		return
+	}
+	player.SetFade(d)
+	saveSetting("fade", fadeName(d))
+	if d == 0 {
+		say("Crossfade off: songs change at once.")
+		return
+	}
+	say(fmt.Sprintf("Crossfade: %s. A song that plays on fades into the next.", fadeName(d)))
 }
 
 func onOff(b bool) string { return map[bool]string{true: "on", false: "off"}[b] }

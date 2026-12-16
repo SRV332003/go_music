@@ -89,6 +89,7 @@ func play(song filemanager.Song, src, via, why string) error {
 	// Stop the old pipeline first, so its iterator can no longer run while
 	// the globals change.
 	speaker.Clear()
+	stopFade()
 	if seeker != nil {
 		finish(endedBy(gsp.Picked))
 	}
@@ -107,7 +108,7 @@ func play(song filemanager.Song, src, via, why string) error {
 	log.Printf("player: %s (%d Hz, %d ch) %s", filepath.Base(song.Path), fmtt.SampleRate, fmtt.NumChannels, src)
 	setStream(s, fmtt)
 	fresh, nextPressed = true, false
-	ctrl.Streamer, ctrl.Paused = beep.Iterate(iterator), false
+	ctrl.Streamer, ctrl.Paused = &mixer{main: beep.Iterate(iterator)}, false
 	begin(song, src, via, why)
 	speaker.Play(volume)
 
@@ -254,8 +255,8 @@ func openSong(file string) (beep.StreamSeekCloser, beep.Format, error) {
 // setStream makes s the current stream, closing the previous decoder, and
 // resamples it if the speaker's rate differs from the file's.
 func setStream(s beep.StreamSeekCloser, fmtt beep.Format) {
-	if seeker != nil {
-		seeker.Close()
+	if seeker != nil && (fadeOut == nil || fadeOut.seeker != seeker) {
+		seeker.Close() // a song fading out is closed when its fade ends
 	}
 	seeker, format = s, fmtt
 	var out beep.Streamer = s
@@ -264,7 +265,8 @@ func setStream(s beep.StreamSeekCloser, fmtt beep.Format) {
 		out = beep.Resample(4, fmtt.SampleRate, speakerRate, s)
 	}
 	heard = &counter{s: out}
-	streamer = heard
+	cut = &cutter{s: heard}
+	streamer = cut
 }
 
 // iterator runs on the speaker goroutine, under the speaker lock, each time
@@ -279,7 +281,9 @@ func iterator() beep.Streamer {
 	// n moves on even with loop on; loop repeats songs that end.
 	byUser := nextPressed
 	nextPressed = false
-	if loop && !byUser {
+	byFade := crossfading
+	crossfading = false
+	if loop && !byUser && !byFade {
 		cur.loops++
 		filemanager.MarkPlayed(cur.song.Path, time.Now())
 		seeker.Seek(0)
@@ -295,18 +299,25 @@ func iterator() beep.Streamer {
 
 	pick := recom.Next(prev)
 	song, via, why := pick.Song, pick.Via, pick.Label
-	if song.Path == "" { // empty library: keep playing the current song
-		seeker.Seek(0)
+	// With no song to go on to, the current one plays again; during a
+	// crossfade it first plays on to its end.
+	again := func() beep.Streamer {
 		begin(prev, prevSrc, prevVia, prevWhy)
+		if byFade {
+			cancelFade() // after begin, which clears noFade
+		} else {
+			seeker.Seek(0)
+		}
 		return streamer
+	}
+	if song.Path == "" { // empty library
+		return again()
 	}
 	s, fmtt, err := openSong(song.Path)
 	if err != nil {
 		tui.Println("Could not open", song.Path, ":", err)
 		recom.Unplayable(song.Path)
-		seeker.Seek(0) // keep playing the current song
-		begin(prev, prevSrc, prevVia, prevWhy)
-		return streamer
+		return again()
 	}
 	// Keep ctrl and volume: they are what the speaker is playing, so pause
 	// and volume keep working across the change.
@@ -327,7 +338,6 @@ type counter struct {
 func (c *counter) Stream(samples [][2]float64) (int, bool) {
 	n, ok := c.s.Stream(samples)
 	c.n += n
-	tap.write(samples[:n])
 	return n, ok
 }
 
@@ -389,6 +399,7 @@ func (c *counter) Err() error { return c.s.Err() }
 func begin(song filemanager.Song, src, via, why string) {
 	cur.song, cur.src, cur.via, cur.why, cur.start, cur.loops = song, src, via, why, time.Now(), 0
 	heard.n = 0
+	noFade = false
 	filemanager.MarkPlayed(song.Path, cur.start)
 }
 
