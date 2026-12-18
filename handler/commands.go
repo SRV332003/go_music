@@ -23,6 +23,7 @@ import (
 	"github.com/SRV332003/go_music/player"
 	"github.com/SRV332003/go_music/recom"
 	"github.com/SRV332003/go_music/tui"
+	"github.com/SRV332003/go_music/video"
 )
 
 // command is a slash command.
@@ -42,6 +43,7 @@ func init() {
 		{name: "pause", desc: "pause or resume (space)", run: func(string) { player.PausePlay() }},
 		{name: "random", desc: "play a random song", run: randomCmd},
 		{name: "loop", desc: "repeat this song", run: loopCmd},
+		{name: "automix", args: "[on|off]", desc: "DJ-like moves between songs: beats matched when they can be, silences skipped (default on)", run: toggle("automix", &automixOn, "AutoMix", player.SetAutoMix)},
 		{name: "fade", args: "[off|1-12]", desc: "crossfade: seconds a song fades into the next (default 4)", run: fadeCmd},
 		{name: "mode", args: "[random|gsp|mix]", desc: "how the next song is chosen", run: modeCmd},
 		{name: "skip", args: "<sec>", desc: "seek by seconds, negative goes back", run: skipCmd},
@@ -57,6 +59,7 @@ func init() {
 		{name: "width", args: "[percent|default]", desc: "how much of the terminal's width the player takes", run: widthCmd},
 		{name: "logs", args: "[on|off]", desc: "show or hide the logs box", run: logsCmd},
 		{name: "theme", args: "[name]", desc: "the colors: cyan, warm, mono, contrast", run: themeCmd},
+		{name: "video", args: "[on|off]", desc: "the song's music video on the card, streamed from YouTube (songs downloaded from there)", run: toggle("video", &videoOn, "Music videos", nil)},
 		{name: "viz", args: "[on|off]", desc: "the spectrum on the now-playing card", run: toggle("viz", &vizOn, "Spectrum", nil)},
 		{name: "recs", args: "[on|off]", desc: "songs your listening history suggests, under the card", run: toggle("recs", &recsOn, "Recommendations", nil)},
 		{name: "update", args: "[on|off]", desc: "look for a new version now; on/off: install new versions automatically (default on)", run: updateCmd},
@@ -277,6 +280,8 @@ func aliasCmd(arg string) {
 // Quit saves the history and exits.
 func Quit() {
 	player.Shutdown()
+	stopVideo()
+	video.Cleanup()
 	filemanager.Flush()
 	tui.Stop()
 	fmt.Println("Bye Bye! Miss You :')")

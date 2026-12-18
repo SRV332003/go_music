@@ -27,6 +27,7 @@ func Run(version string) {
 		Panel:    panel,
 		SongList: songList,
 		Click:    onClick,
+		Picture:  picture,
 		Mouse:    mouseOn,
 		Complete: complete,
 		Status:   status,

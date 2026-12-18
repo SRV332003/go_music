@@ -56,6 +56,7 @@ func panel(w, h int) []string {
 	st := player.Now()
 	if st.Song.Path == "" {
 		tui.SetTint(nil)
+		stopVideo()
 		return idleCard(w, h)
 	}
 	cardH := cardFull
@@ -69,6 +70,21 @@ func panel(w, h int) []string {
 		return nil
 	}
 	lines := card(st, w, cardH)
+	// The video goes under the card, in what the queue and the
+	// recommendations leave.
+	reserve := 0
+	if all, at := recom.Queue(); len(all) > at {
+		reserve += 2 + min(queueMax, len(all)-at)
+	}
+	if recsOn {
+		if n := len(recom.Recommend(st.Song, recsN)); n > 0 {
+			reserve += 2 + n
+		}
+	}
+	slot = nil
+	if v := videoLines(st, w, h-len(lines)-1-reserve, len(lines)+1); len(v) > 0 {
+		lines = append(append(lines, ""), v...)
+	}
 	if h >= len(lines)+3 {
 		lines = append(lines, queueLines(w, h-len(lines)-2, len(lines)+1)...)
 	}

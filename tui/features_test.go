@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"io"
 	"strings"
 	"testing"
 )
@@ -99,5 +100,82 @@ func TestTo256(t *testing.T) {
 		if got := c.To256(); got != want {
 			t.Errorf("%v.To256() = %d, want %d", c, got, want)
 		}
+	}
+}
+
+// The terminal's answers to the picture query are taken apart from keys.
+func TestParseAPC(t *testing.T) {
+	in := []byte("\x1b_Gi=7301;OK\x1b\\a")
+	k, n, ok := parse(in)
+	if !ok || k.apc != "Gi=7301;OK" || n != len(in)-1 {
+		t.Fatalf("parse = %+v, %d, %v", k, n, ok)
+	}
+	if _, _, ok := parse([]byte("\x1b_Gi=7301;O")); ok {
+		t.Error("an unfinished answer was taken as a key")
+	}
+	if k, n, ok := parse([]byte("\x1b_x")); !ok || k.seq != "_" || n != 2 {
+		t.Errorf("Alt+_ = %+v, %d, %v", k, n, ok)
+	}
+	defer gfx.Store(gfxNone)
+	gfx.Store(gfxNone)
+	gotAPC("Gi=7302;OK")
+	if gfx.Load() != gfxDirect {
+		t.Error("a direct OK did not turn pictures on")
+	}
+	gotAPC("Gi=7301;OK")
+	if !GraphicsLocal() {
+		t.Error("a file OK did not make pictures go by file")
+	}
+	gotAPC("Gi=7302;OK")
+	if !GraphicsLocal() {
+		t.Error("a later direct OK took the file way back")
+	}
+	gfx.Store(gfxNone)
+	gotAPC("Gi=7301;ENOENT:no such file")
+	if Graphics() {
+		t.Error("an error turned pictures on")
+	}
+}
+
+// drawPicture places the picture over the panel's cells, puts the new one
+// up before deleting the old, and deletes it when it goes.
+func TestDrawPicture(t *testing.T) {
+	defer gfx.Store(gfxNone)
+	gfx.Store(gfxDirect)
+	var out strings.Builder
+	defer func(w io.Writer) { screenOut = w }(screenOut)
+	screenOut = &out
+	u := &ui{active: true}
+	u.hit = hitMap{mainX0: 3, mainX1: 50, panelY0: 2, panelN: 20}
+	p := &Picture{Row: 9, Col: 4, Cols: 16, Rows: 5, W: 4, H: 2, Px: make([]byte, 24), ID: 1}
+	u.drawPicture(p)
+	s := out.String()
+	if !strings.Contains(s, "\x1b[12;8H") || !strings.Contains(s, "a=T,f=24,s=4,v=2,i=7311,p=1,c=16,r=5") {
+		t.Fatalf("first picture: %q", s)
+	}
+	out.Reset()
+	u.drawPicture(p) // the same: nothing to write
+	if out.Len() != 0 {
+		t.Errorf("redrew an unchanged picture: %q", out.String())
+	}
+	p2 := *p
+	p2.ID = 2
+	u.drawPicture(&p2)
+	s = out.String()
+	if i, j := strings.Index(s, "i=7312,p=1"), strings.Index(s, "a=d,d=I,i=7311"); i < 0 || j < i {
+		t.Errorf("the new picture must go up before the old one is deleted: %q", s)
+	}
+	out.Reset()
+	u.drawPicture(nil)
+	if !strings.Contains(out.String(), "a=d,d=I,i=7312") {
+		t.Errorf("the picture was not deleted: %q", out.String())
+	}
+	// A picture that does not fit in the panel drawn is not shown.
+	out.Reset()
+	p3 := *p
+	p3.Row = 18
+	u.drawPicture(&p3)
+	if out.Len() != 0 {
+		t.Errorf("drew a picture past the panel: %q", out.String())
 	}
 }

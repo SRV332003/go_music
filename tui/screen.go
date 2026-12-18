@@ -441,6 +441,9 @@ func (u *ui) present(sz size, rows []string, c cursor) {
 	if rowsChanged {
 		b.WriteString("\x1b[?2026l")
 	}
+	if full {
+		u.picDirty = true
+	}
 	u.lastRows = append(u.lastRows[:0], rows...)
 	u.lastW, u.lastH, u.lastCursor = sz.w, sz.h, c
 	io.WriteString(screenOut, b.String())

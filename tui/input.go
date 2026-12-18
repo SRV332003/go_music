@@ -9,6 +9,10 @@ import (
 // ---- input handling (UI goroutine) ----
 
 func (u *ui) handle(k key) {
+	if k.apc != "" {
+		gotAPC(k.apc)
+		return
+	}
 	if k.esc && len(k.seq) > 2 && k.seq[:2] == "[<" {
 		u.mouseEvent(k.seq)
 		return

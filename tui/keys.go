@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"os"
 	"unicode/utf8"
 )
@@ -10,6 +11,7 @@ type key struct {
 	r    rune   // printable rune, or 0
 	ctrl byte   // control byte (0x00-0x1f, 0x7f), or 0
 	seq  string // escape sequence without ESC, e.g. "[A"; "" for Esc alone
+	apc  string // an APC sequence's body (the terminal's answer to a query)
 	esc  bool
 }
 
@@ -60,6 +62,17 @@ func parse(b []byte) (k key, n int, ok bool) {
 				if b[i] >= 0x40 && b[i] <= 0x7e {
 					return key{esc: true, seq: string(b[1 : i+1])}, i + 1, true
 				}
+			}
+			return key{}, 0, false
+		case '_': // APC: ESC _ G ... ESC \ (the terminal answering a picture query)
+			if len(b) < 3 || b[2] != 'G' {
+				return key{esc: true, seq: "_"}, 2, true // Alt+_
+			}
+			if i := bytes.Index(b[2:], []byte("\x1b\\")); i >= 0 {
+				return key{esc: true, apc: string(b[2 : 2+i])}, 2 + i + 2, true
+			}
+			if len(b) > 1<<16 { // never ended: drop it
+				return key{esc: true, apc: "?"}, len(b), true
 			}
 			return key{}, 0, false
 		case 'O': // SS3: ESC O x
