@@ -76,6 +76,8 @@ func main() {
 		case "--version", "-v", "version":
 			fmt.Println(versionText())
 			return
+		case "update", "--update", "-u":
+			os.Exit(selfUpdate())
 		}
 	}
 

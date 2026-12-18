@@ -16,6 +16,19 @@ irm https://raw.githubusercontent.com/SRV332003/go_music/main/install.ps1 | iex
 
 Then open a new terminal and run `go_music`. No Go needed. Run the same line again to update.
 
+### Update
+
+Installed with the lines above, the player updates itself once a day. To update now, from any terminal:
+```bash
+go_music update
+```
+Or run the install line again:
+- **Linux:** `curl -fsSL https://raw.githubusercontent.com/SRV332003/go_music/main/install.sh | sh`
+- **Windows** (PowerShell): `irm https://raw.githubusercontent.com/SRV332003/go_music/main/install.ps1 | iex`
+- **macOS (Homebrew):** `brew upgrade go_music`
+
+Inside the player, `/update` does the same. The new version runs from the next start.
+
 What the installers do: everything is installed for your user only, so no admin rights (`sudo`, UAC) are needed.
 - **macOS with Homebrew** (one your user can write to): installs the Homebrew cask, which also brings `yt-dlp` and `ffmpeg`.
 - **macOS without Homebrew, and Linux:** download the release for your system, verify its checksum, and put `go_music` in `~/.local/bin` (added to your PATH if needed). If `yt-dlp` or `ffmpeg` is missing, they go in the same folder: the official standalone `yt-dlp`, and a static `ffmpeg`/`ffprobe` build ([yt-dlp's builds](https://github.com/yt-dlp/FFmpeg-Builds) on Linux, [Martin Riedl's](https://ffmpeg.martin-riedl.de) on macOS), checked against their publishers' checksums where they have them.
