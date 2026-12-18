@@ -16,6 +16,7 @@ import (
 // Tags is what the player shows from a file's tag. Any field may be empty.
 type Tags struct {
 	Title, Artist string
+	URL           string // where it came from (yt-dlp writes the video's page as TXXX "purl")
 	Picture       []byte // the image file's bytes (JPEG or PNG, usually)
 	PictureMIME   string
 }
@@ -114,6 +115,15 @@ func Parse(r io.Reader) (Tags, error) {
 			t.Title = text(data)
 		case "TPE1", "TP1":
 			t.Artist = text(data)
+		case "TXXX", "TXX":
+			// A user text frame: a description, then the value.
+			if len(data) > 1 {
+				desc, rest := decode(data[0], data[1:])
+				val, _ := decode(data[0], rest)
+				if strings.EqualFold(desc, "purl") {
+					t.URL = strings.TrimSpace(val)
+				}
+			}
 		case "APIC", "PIC":
 			mime, kind, pic := picture(data, id == "PIC")
 			// The front cover (type 3) wins over any other picture.

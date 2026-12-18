@@ -25,7 +25,12 @@ func loadLook() {
 	if d, ok := parseFade(loadSetting("fade", "")); ok {
 		player.SetFade(d)
 	}
+	automixOn = loadSetting("automix", "on") == "on"
+	videoOn = loadSetting("video", "on") == "on"
+	player.SetAutoMix(automixOn)
 }
+
+var automixOn = true
 
 // parseFade reads a crossfade setting: "off" or seconds (1 to 12).
 func parseFade(s string) (time.Duration, bool) {

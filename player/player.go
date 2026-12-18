@@ -106,11 +106,12 @@ func play(song filemanager.Song, src, via, why string) error {
 	}
 
 	log.Printf("player: %s (%d Hz, %d ch) %s", filepath.Base(song.Path), fmtt.SampleRate, fmtt.NumChannels, src)
-	setStream(s, fmtt)
+	setStream(s, fmtt, nil)
 	fresh, nextPressed = true, false
 	ctrl.Streamer, ctrl.Paused = &mixer{main: beep.Iterate(iterator)}, false
 	begin(song, src, via, why)
 	speaker.Play(volume)
+	startPlanner.Do(func() { go planner() })
 
 	line := PlayLine(song, why)
 	if l := tui.TakeEcho(); l != nil {
@@ -235,6 +236,7 @@ func renameOpen(old, new string) error {
 		out = beep.Resample(4, fmtt.SampleRate, speakerRate, s)
 	}
 	heard.s = out // the same counter: what was heard so far still counts
+	spd = nil
 	return err
 }
 
@@ -253,16 +255,20 @@ func openSong(file string) (beep.StreamSeekCloser, beep.Format, error) {
 }
 
 // setStream makes s the current stream, closing the previous decoder, and
-// resamples it if the speaker's rate differs from the file's.
-func setStream(s beep.StreamSeekCloser, fmtt beep.Format) {
+// resamples it if the speaker's rate differs from the file's. out, when
+// not nil, is s already resampled (a beat-matched song's speed ramp).
+func setStream(s beep.StreamSeekCloser, fmtt beep.Format, out beep.Streamer) {
 	if seeker != nil && (fadeOut == nil || fadeOut.seeker != seeker) {
 		seeker.Close() // a song fading out is closed when its fade ends
 	}
 	seeker, format = s, fmtt
-	var out beep.Streamer = s
-	if fmtt.SampleRate != speakerRate {
-		log.Printf("player: resampling %d Hz to %d Hz", fmtt.SampleRate, speakerRate)
-		out = beep.Resample(4, fmtt.SampleRate, speakerRate, s)
+	if out == nil {
+		spd = nil
+		out = s
+		if fmtt.SampleRate != speakerRate {
+			log.Printf("player: resampling %d Hz to %d Hz", fmtt.SampleRate, speakerRate)
+			out = beep.Resample(4, fmtt.SampleRate, speakerRate, s)
+		}
 	}
 	heard = &counter{s: out}
 	cut = &cutter{s: heard}
@@ -281,8 +287,8 @@ func iterator() beep.Streamer {
 	// n moves on even with loop on; loop repeats songs that end.
 	byUser := nextPressed
 	nextPressed = false
-	byFade := crossfading
-	crossfading = false
+	byFade, planned := crossfading, mixing
+	crossfading, mixing = false, nil
 	if loop && !byUser && !byFade {
 		cur.loops++
 		filemanager.MarkPlayed(cur.song.Path, time.Now())
@@ -322,9 +328,19 @@ func iterator() beep.Streamer {
 	// Keep ctrl and volume: they are what the speaker is playing, so pause
 	// and volume keep working across the change.
 	log.Printf("player: next %s (%d Hz) via %s", filepath.Base(song.Path), fmtt.SampleRate, via)
-	setStream(s, fmtt)
+	var out beep.Streamer
+	shown := why
+	if byFade && planned != nil && planned.next == song.Path {
+		out = startPlanned(s, fmtt, planned)
+		if note := planLine(planned); note != "" {
+			shown += " · " + note
+		}
+	} else if tr != nil {
+		tr.beat = false // not the song planned for: a plain crossfade
+	}
+	setStream(s, fmtt, out)
 	begin(song, pick.Src, via, why)
-	tui.AddLine(PlayLine(song, why))
+	tui.AddLine(PlayLine(song, shown))
 
 	return streamer
 }
@@ -400,6 +416,8 @@ func begin(song filemanager.Song, src, via, why string) {
 	cur.song, cur.src, cur.via, cur.why, cur.start, cur.loops = song, src, via, why, time.Now(), 0
 	heard.n = 0
 	noFade = false
+	playID++
+	pending = nil
 	filemanager.MarkPlayed(song.Path, cur.start)
 }
 

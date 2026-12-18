@@ -58,3 +58,18 @@ func TestUnsync(t *testing.T) {
 		t.Errorf("unsync = %v", got)
 	}
 }
+
+// yt-dlp writes the video's page as a TXXX frame described "purl".
+func TestURL(t *testing.T) {
+	b := tag(4,
+		frame23("TXXX", append([]byte{3}, "comment-ish\x00not this"...)),
+		frame23("TXXX", append([]byte{3}, "purl\x00https://www.youtube.com/watch?v=2Ly4pU-nqFY"...)),
+	)
+	got, err := Parse(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.URL != "https://www.youtube.com/watch?v=2Ly4pU-nqFY" {
+		t.Errorf("URL = %q", got.URL)
+	}
+}

@@ -181,8 +181,8 @@ func completeCommand(s string) ([]tui.Row, string) {
 			}
 		}
 		return rows, ""
-	case "viz", "recs", "mouse", "update", "suggest":
-		cur := map[string]bool{"viz": vizOn, "recs": recsOn, "mouse": mouseOn, "update": loadSetting("auto_update", "on") == "on", "suggest": suggestOn}[c.name]
+	case "viz", "recs", "mouse", "update", "suggest", "automix", "video":
+		cur := map[string]bool{"viz": vizOn, "recs": recsOn, "mouse": mouseOn, "update": loadSetting("auto_update", "on") == "on", "suggest": suggestOn, "automix": automixOn, "video": videoOn}[c.name]
 		var rows []tui.Row
 		for _, v := range []string{"on", "off"} {
 			if strings.HasPrefix(v, strings.ToLower(arg)) {

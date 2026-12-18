@@ -96,7 +96,14 @@ type Config struct {
 	Panel    func(w, h int) []string
 	SongList func(w, h int) []Row // rows shown in the center when the right side is visible
 	Click    func(c Click)        // a click on the panel or the status line
+	// Picture returns the picture to draw over the panel (nil: none), in
+	// terminals that show pictures (Graphics). It is called pictureEvery
+	// on the UI goroutine, outside the lock.
+	Picture func() *Picture
 }
+
+// pictureEvery is how often the picture is asked for (25 a second).
+const pictureEvery = 40 * time.Millisecond
 
 // Sizes of the boxes. The boxes take the width percent of the terminal's
 // width (DefaultWidth unless set; MinWidth to MaxWidth), but never fewer than
@@ -148,6 +155,8 @@ type ui struct {
 	hoverSong           int      // absolute index of the hovered song row; -1 = none
 	mouse               bool
 	hit                 hitMap // where things were drawn, for mouse clicks
+	pic                 picState
+	picDirty            bool // the screen was repainted: place the picture again
 	browse              *browser
 	scroll, logScroll   int       // rows scrolled up from the newest
 	songScroll          int       // rows scrolled down in the song list (0 = top/most-recent)
@@ -218,6 +227,9 @@ func Run(cfg Config) {
 	u.mu.Lock()
 	u.raw, u.active, u.widthPct, u.showLogs = raw, true, clampWidth(cfg.Width), cfg.Logs
 	os.Stdout.WriteString("\x1b[?1049h\x1b[H\x1b[2J") // the alternate screen
+	if cfg.Picture != nil {
+		os.Stdout.WriteString(queryGraphics())
+	}
 	u.mouse = cfg.Mouse
 	if u.mouse {
 		os.Stdout.WriteString(mouseOn)
@@ -231,6 +243,8 @@ func Run(cfg Config) {
 	go readKeys(keys)
 	tick := time.NewTicker(tickEvery)
 	defer tick.Stop()
+	pics := time.NewTicker(pictureEvery)
+	defer pics.Stop()
 
 	u.refresh()
 	u.refreshStatus()
@@ -248,6 +262,13 @@ func Run(cfg Config) {
 		case <-tick.C:
 			u.spin++
 			u.refreshStatus()
+		case <-pics.C:
+			if u.cfg.Picture != nil && Graphics() {
+				p := u.cfg.Picture()
+				u.mu.Lock()
+				u.drawPicture(p)
+				u.mu.Unlock()
+			}
 		}
 	}
 }
@@ -494,6 +515,10 @@ func Stop() {
 	}
 	if u.mouse {
 		os.Stdout.WriteString(mouseOff)
+	}
+	if Graphics() {
+		os.Stdout.WriteString(clearPictures())
+		removeTempPictures()
 	}
 	os.Stdout.WriteString("\x1b[?2026l\x1b[?25h\x1b[?1049l")
 	term.Restore(int(os.Stdin.Fd()), u.raw)
