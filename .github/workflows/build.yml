@@ -1,0 +1,137 @@
+# Builds and tests go_music for Linux (x86_64, arm64) and Windows (x86_64)
+# on GitHub-hosted runners (free for public repositories).
+#
+# - Push to main / pull request: vet, test, build; the binaries are kept as
+#   workflow artifacts (Actions tab → run → Artifacts) for 14 days.
+# - A published GitHub release (GoReleaser publishes the macOS build): the
+#   same builds, stamped with the release version, are attached to it, and
+#   their sha256 lines are added to its checksums.txt, which the built-in
+#   updater checks (updater.ArchiveName: go_music_Linux_x86_64.tar.gz …).
+# - Run workflow (workflow_dispatch) with a tag: builds that tag and attaches
+#   the files to its existing release (to add them to an older release).
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach to (e.g. v1.7.4). Empty: just build."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The tag being released, or empty for an ordinary build.
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  linux:
+    name: linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04 (glibc 2.35) so the binary also runs on older distros.
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install ALSA headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Build
+        run: |
+          CGO_ENABLED=1 go build -trimpath -ldflags "$(.github/ldflags.sh)" -o go_music .
+          ./go_music --version
+          name=go_music_Linux_${{ matrix.arch }}.tar.gz
+          tar -czf "$name" go_music LICENSE Readme.md Usage.md
+          echo "ARCHIVE=$name" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ${{ env.ARCHIVE }}
+          retention-days: 14
+
+  windows:
+    name: windows x86_64
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Build
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags "$(.github/ldflags.sh)" -o go_music.exe .
+          ./go_music.exe --version
+          name=go_music_Windows_x86_64.zip
+          7z a -tzip "$name" go_music.exe LICENSE Readme.md Usage.md
+          echo "ARCHIVE=$name" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: ${{ env.ARCHIVE }}
+          retention-days: 14
+
+  # Attach the archives to the release (one job, so checksums.txt is updated once).
+  publish:
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Upload to the release
+        run: |
+          cd out
+          ls -l
+          # GoReleaser may still be uploading: wait for its checksums.txt
+          # (up to 10 min) so ours is not overwritten by it.
+          for i in $(seq 60); do
+            [ "${{ github.event_name }}" = release ] || break
+            gh release view "$TAG" --json assets -q '.assets[].name' | grep -qx checksums.txt && break
+            sleep 10
+          done
+          gh release download "$TAG" -p checksums.txt -O checksums.txt || touch checksums.txt
+          files=(go_music_*)
+          for f in "${files[@]}"; do
+            grep -v "  $f\$" checksums.txt > checksums.tmp || true
+            mv checksums.tmp checksums.txt
+          done
+          sha256sum "${files[@]}" >> checksums.txt
+          cat checksums.txt
+          gh release upload "$TAG" "${files[@]}" checksums.txt --clobber
