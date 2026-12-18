@@ -116,7 +116,7 @@ func (u *ui) mouseEvent(seq string) {
 		switch {
 		case inLogs:
 			if h.sideLogsY0 > 0 && y >= h.sideLogsY0 {
-				u.scrollSong(d) // wheel on the song list box (bottom) scrolls songs
+				u.scrollSong(-d) // the song list starts at the top: wheel up goes back up
 			} else {
 				u.scrollRows(d, true) // wheel on the logs box (top) scrolls logs
 			}
