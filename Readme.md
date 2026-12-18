@@ -4,74 +4,39 @@ This project targets building of a commandline music player that is able to down
 
 ## Install
 
-The app is installed as `go_music`. Searching and downloading from YouTube needs two other tools on your PATH: [`yt-dlp`](https://github.com/yt-dlp/yt-dlp#installation) and [`ffmpeg`](https://ffmpeg.org/download.html) (which includes `ffprobe`). Playing your local `.mp3` files works without them.
-
-Keep `yt-dlp` up to date. YouTube changes often break older versions. Use `yt-dlp -U` for the standalone binary, or your package manager's upgrade command.
-
-### macOS
-
-**Apple Silicon (M1 and later), using Homebrew.** This also installs `yt-dlp` and `ffmpeg`:
+**macOS and Linux** (x86_64 and arm64):
 ```bash
-brew tap SRV332003/go_music https://github.com/SRV332003/go_music
-brew install go_music
-```
-The player updates itself (once a day, in the background; `/update off` stops that). To upgrade by hand:
-```bash
-brew update && brew upgrade go_music
+curl -fsSL https://raw.githubusercontent.com/SRV332003/go_music/main/install.sh | sh
 ```
 
-**Intel Macs** have no pre-built release. Install the dependencies, then build with Go 1.23 or newer:
-```bash
-brew install go yt-dlp ffmpeg
-go install github.com/SRV332003/go_music@latest
-```
-
-### Linux
-
-There is no current pre-built Linux release, so you build it with Go. You need Go 1.23 or newer ([download](https://go.dev/dl/); some distro packages are older), a C compiler, and the ALSA headers for audio.
-
-**Debian / Ubuntu**
-```bash
-sudo apt install build-essential pkg-config libasound2-dev ffmpeg pipx
-pipx install yt-dlp        # the apt yt-dlp package is often too old for YouTube
-go install github.com/SRV332003/go_music@latest
-```
-
-**Fedora**
-```bash
-sudo dnf install gcc pkgconf-pkg-config alsa-lib-devel ffmpeg-free pipx
-pipx install yt-dlp
-go install github.com/SRV332003/go_music@latest
-```
-
-**Arch Linux**
-```bash
-sudo pacman -S --needed base-devel go alsa-lib yt-dlp ffmpeg
-go install github.com/SRV332003/go_music@latest
-```
-
-### Windows
-
-There is no current pre-built Windows release, so you build it with Go 1.23 or newer (no C compiler needed). In PowerShell:
-
-**With winget**
+**Windows** (PowerShell):
 ```powershell
-winget install -e --id GoLang.Go
-winget install yt-dlp
-winget install -e --id Gyan.FFmpeg
-# open a new terminal so the PATH changes apply, then:
-go install github.com/SRV332003/go_music@latest
+irm https://raw.githubusercontent.com/SRV332003/go_music/main/install.ps1 | iex
 ```
 
-**Or with Scoop**
-```powershell
-scoop install go yt-dlp ffmpeg
+Then open a new terminal and run `go_music`. No Go needed. Run the same line again to update.
+
+What the installers do:
+- **macOS with Homebrew:** installs the Homebrew cask, which also brings `yt-dlp` and `ffmpeg`.
+- **macOS without Homebrew, and Linux:** download the release for your system, verify its checksum, and put `go_music` in `~/.local/bin` (added to your PATH if needed). On Linux, `ffmpeg` (and the ALSA library, if it is missing) come from your package manager (`apt`, `dnf`, `pacman`, `zypper` or `apk`; it asks for `sudo`). `yt-dlp`, if missing, is downloaded as the official standalone binary, because distro packages are often too old for YouTube. Without Homebrew, macOS users install `ffmpeg` themselves.
+- **Windows:** puts `go_music.exe` in `%LOCALAPPDATA%\go_music`, adds it to your PATH, and installs `yt-dlp` and `ffmpeg` with winget if they are missing.
+
+Options, set before running: `GO_MUSIC_VERSION=v1.7.4` (a specific release), `GO_MUSIC_DIR=…` (another folder), `GO_MUSIC_NO_DEPS=1` (skip `yt-dlp`/`ffmpeg`). For example: `curl -fsSL …/install.sh | GO_MUSIC_NO_DEPS=1 sh`. In PowerShell: `$env:GO_MUSIC_NO_DEPS = "1"`.
+
+The pre-built Linux binaries need glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch). The Windows one works best in Windows Terminal. Homebrew and Linux installs update themselves (once a day, in the background; `/update off` stops that). On Windows, the player tells you when a new version is out.
+
+Searching and downloading from YouTube needs [`yt-dlp`](https://github.com/yt-dlp/yt-dlp#installation) and [`ffmpeg`](https://ffmpeg.org/download.html) (with `ffprobe`) on your PATH. Playing your local `.mp3` files works without them. Keep `yt-dlp` up to date (`yt-dlp -U`), because YouTube changes often break older versions.
+
+### Build from source
+
+You need Go 1.23 or newer ([download](https://go.dev/dl/)). On Linux you also need a C compiler and the ALSA headers (Debian/Ubuntu: `sudo apt install build-essential pkg-config libasound2-dev`; Fedora: `gcc pkgconf-pkg-config alsa-lib-devel`; Arch: `base-devel alsa-lib`). Then:
+```bash
 go install github.com/SRV332003/go_music@latest
 ```
+This puts the binary in `$(go env GOPATH)/bin` (usually `~/go/bin`, or `%USERPROFILE%\go\bin` on Windows), which must be on your PATH.
 
 ### Run it
 
-`go install` puts the binary in `$(go env GOPATH)/bin` (usually `~/go/bin`, or `%USERPROFILE%\go\bin` on Windows). Make sure that folder is on your PATH, then run:
 ```bash
 go_music
 ```
@@ -95,8 +60,6 @@ sudo apt-get install libasound2-dev
 ```
 If you face some error about dependencies in windows, kindly create an [issue...](https://github.com/SRV332003/go_music/issues)  
 
-
-
 Make sure to install go modules:
 ```bash
 go mod download
@@ -115,10 +78,4 @@ Feel free to fork and create cool features. I will be happy to merge it.
 ## Contribute
 
 If you are interested in contributing to it, you can created issues, setup this project in your system and create pull requests as well (mentioning proper explaination of changes).
-
-
-
-
-
-
 
