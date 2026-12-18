@@ -169,7 +169,7 @@ func TestUpdateReplacesBinary(t *testing.T) {
 	if b, _ := os.ReadFile(exe); string(b) != "NEW BINARY" {
 		t.Fatalf("binary = %q", b)
 	}
-	if fi, _ := os.Stat(exe); fi.Mode().Perm()&0o100 == 0 {
+	if fi, _ := os.Stat(exe); runtime.GOOS != "windows" && fi.Mode().Perm()&0o100 == 0 { // no exec bit on Windows
 		t.Fatalf("the new binary is not executable: %v", fi.Mode())
 	}
 	entries, _ := os.ReadDir(filepath.Dir(exe))
