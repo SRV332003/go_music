@@ -5,12 +5,18 @@
 //
 //   - a Homebrew install (the binary is under Homebrew's Caskroom or Cellar):
 //     `brew update`, then `brew upgrade go_music`;
-//   - a release binary copied somewhere writable: the release archive for
-//     this system is downloaded, checked against the release's
-//     checksums.txt, and renamed over the binary.
+//   - a release binary copied somewhere writable (install.sh, install.ps1):
+//     the release archive for this system is downloaded, checked against
+//     the release's checksums.txt, and renamed over the binary. On Windows,
+//     where a running .exe cannot be replaced but can be renamed, the old
+//     one is first renamed to go_music.exe.old (removed by Cleanup at the
+//     next start).
 //
 // Anything else (no archive for this system, a folder it cannot write, the
-// Windows MSI) only gets a note that a new version is out. The update takes
+// Windows MSI, recognized by its deps folder) only gets a note that a new
+// version is out. A release younger than FreshFor without this system's
+// archive is still being published (CI attaches the Linux and Windows
+// builds a few minutes after GoReleaser): the caller tries again later. The update takes
 // effect on the next start: the song playing is never interrupted.
 //
 // Builds without a release version (go run, go install, local builds) never
@@ -19,7 +25,9 @@ package updater
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -43,6 +51,10 @@ const Repo = "SRV332003/go_music"
 
 // Every is how often to look for a new release.
 const Every = 24 * time.Hour
+
+// FreshFor is how long after its publication a release without this
+// system's archive is taken to be still uploading it (Result.Retry).
+const FreshFor = 6 * time.Hour
 
 // API is the GitHub API's address (a test points it at a fake server).
 var API = "https://api.github.com"
@@ -83,8 +95,9 @@ func (v Version) String() string { return fmt.Sprintf("v%d.%d.%d", v[0], v[1], v
 
 // Release is what GitHub says about a release.
 type Release struct {
-	Tag    string  `json:"tag_name"`
-	Assets []Asset `json:"assets"`
+	Tag       string    `json:"tag_name"`
+	Published time.Time `json:"published_at"`
+	Assets    []Asset   `json:"assets"`
 }
 
 // Asset is a file attached to a release.
@@ -123,8 +136,9 @@ func Latest(ctx context.Context) (Release, error) {
 	return r, err
 }
 
-// ArchiveName is the release archive for a system, as GoReleaser names it
-// (see .goreleaser.yaml): go_music_Darwin_arm64.tar.gz.
+// ArchiveName is the release archive for a system, as GoReleaser and the
+// CI workflow (.github/workflows/build.yml) name it:
+// go_music_Darwin_arm64.tar.gz, go_music_Windows_x86_64.zip.
 func ArchiveName(goos, goarch string) string {
 	arch := goarch
 	switch goarch {
@@ -133,7 +147,11 @@ func ArchiveName(goos, goarch string) string {
 	case "386":
 		arch = "i386"
 	}
-	return fmt.Sprintf("go_music_%s%s_%s.tar.gz", strings.ToUpper(goos[:1]), goos[1:], arch)
+	ext := ".tar.gz"
+	if goos == "windows" {
+		ext = ".zip"
+	}
+	return fmt.Sprintf("go_music_%s%s_%s%s", strings.ToUpper(goos[:1]), goos[1:], arch, ext)
 }
 
 // Method is how this copy of the player was installed, so how it updates.
@@ -155,7 +173,9 @@ func Detect(exe string) Method {
 		return Homebrew
 	}
 	if runtime.GOOS == "windows" {
-		return Unmanaged // the MSI owns it
+		if fi, err := os.Stat(filepath.Join(filepath.Dir(exe), "deps")); err == nil && fi.IsDir() {
+			return Unmanaged // the MSI's layout: the MSI owns it
+		}
 	}
 	if !writable(filepath.Dir(exe)) {
 		return Unmanaged
@@ -178,6 +198,7 @@ func writable(dir string) bool {
 type Result struct {
 	Latest    Version
 	Installed bool   // the new version is installed: it runs from the next start
+	Retry     bool   // the release is still being published: look again soon
 	Note      string // for the user: what happened or what to do
 }
 
@@ -205,6 +226,12 @@ func Update(ctx context.Context, current Version, exe string, logf func(string, 
 	case Binary:
 		archive := ArchiveName(runtime.GOOS, runtime.GOARCH)
 		if _, ok := rel.asset(archive); !ok {
+			if time.Since(rel.Published) < FreshFor {
+				logf("updater: %s has no %s yet; it is probably still being uploaded", latest, archive)
+				res.Retry = true
+				res.Note = fmt.Sprintf("%s is out, but its build for this system is still being published. Try again in a few minutes.", latest)
+				return res, nil
+			}
 			res.Note = fmt.Sprintf("%s is out: %s", latest, manualHint())
 			return res, nil
 		}
@@ -294,7 +321,7 @@ func replaceBinary(ctx context.Context, rel Release, archive, exe string, logf f
 	if hex.EncodeToString(got[:]) != want {
 		return fmt.Errorf("%s does not match its checksum", archive)
 	}
-	bin, err := extract(data, "go_music")
+	bin, err := extract(data, archive, binName())
 	if err != nil {
 		return err
 	}
@@ -313,9 +340,21 @@ func replaceBinary(ctx context.Context, rel Release, archive, exe string, logf f
 	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
 		return err
 	}
-	// A rename, not a write in place: macOS kills a process whose signed
-	// binary changes under it, and the running player keeps the old file.
-	if err := os.Rename(tmp.Name(), exe); err != nil {
+	if runtime.GOOS == "windows" {
+		// A running .exe cannot be replaced or deleted, but it can be
+		// renamed: move it aside, then put the new one in its place.
+		old := oldName(exe)
+		if err := os.Rename(exe, old); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp.Name(), exe); err != nil {
+			os.Rename(old, exe)
+			return err
+		}
+		os.Remove(old) // works only when it is not running; else Cleanup does it
+	} else if err := os.Rename(tmp.Name(), exe); err != nil {
+		// A rename, not a write in place: macOS kills a process whose signed
+		// binary changes under it, and the running player keeps the old file.
 		return err
 	}
 	logf("updater: installed %s at %s", rel.Tag, exe)
@@ -354,9 +393,58 @@ func checksumFor(sums, name string) (string, bool) {
 	return "", false
 }
 
-// extract returns the file called name (at any depth) in a .tar.gz.
-func extract(archive []byte, name string) ([]byte, error) {
-	gz, err := gzip.NewReader(strings.NewReader(string(archive)))
+// binName is the player's file name in the release archive.
+func binName() string {
+	if runtime.GOOS == "windows" {
+		return "go_music.exe"
+	}
+	return "go_music"
+}
+
+// oldName is where the running Windows binary is moved during an update:
+// exe.old, or exe.old-<time> when an older exe.old is still running and so
+// cannot be removed.
+func oldName(exe string) string {
+	old := exe + ".old"
+	if err := os.Remove(old); err == nil || os.IsNotExist(err) {
+		return old
+	}
+	return fmt.Sprintf("%s.old-%d", exe, time.Now().UnixNano())
+}
+
+// Cleanup removes the binaries an earlier update on Windows moved aside
+// (exe.old*), now that they are no longer running. It is harmless elsewhere.
+func Cleanup(exe string) {
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	olds, _ := filepath.Glob(exe + ".old*")
+	for _, f := range olds {
+		os.Remove(f)
+	}
+}
+
+// extract returns the file called name (at any depth) in the archive, a
+// .zip or a .tar.gz (by archiveName).
+func extract(archive []byte, archiveName, name string) ([]byte, error) {
+	if strings.HasSuffix(archiveName, ".zip") {
+		zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range zr.File {
+			if !f.FileInfo().IsDir() && filepath.Base(f.Name) == name {
+				rc, err := f.Open()
+				if err != nil {
+					return nil, err
+				}
+				defer rc.Close()
+				return io.ReadAll(io.LimitReader(rc, 200<<20))
+			}
+		}
+		return nil, fmt.Errorf("the archive has no %s", name)
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
 		return nil, err
 	}

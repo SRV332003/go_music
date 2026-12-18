@@ -42,11 +42,37 @@ func BundledDir() string {
 	return filepath.Join(filepath.Dir(exe), "deps")
 }
 
-// findTool returns the path of the named tool, preferring the bundled copy.
-// It does not rely on PATH alone because the MSI's PATH entry is per-user and
-// does not reach terminals that were already open.
+// exeDir is the folder of the player's binary, where install.sh and
+// install.ps1 put yt-dlp and ffmpeg.
+func exeDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	return filepath.Dir(exe)
+}
+
+// ownDirs are the folders searched before PATH: the bundled deps, then the
+// player's own folder.
+func ownDirs() []string {
+	var dirs []string
+	for _, d := range []string{BundledDir(), exeDir()} {
+		if d != "" {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
+
+// findTool returns the path of the named tool, preferring the bundled copy,
+// then one next to the player. It does not rely on PATH alone because the
+// installers' PATH entries are per-user and do not reach terminals that
+// were already open.
 func findTool(name string) (string, error) {
-	if dir := BundledDir(); dir != "" {
+	for _, dir := range ownDirs() {
 		if p, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
 			return p, nil
 		}
@@ -60,8 +86,9 @@ func findTool(name string) (string, error) {
 // ffmpegLocation checks that ffmpeg and ffprobe, which yt-dlp needs for
 // --extract-audio, can be found, and returns the yt-dlp arguments that point
 // it at them. --ffmpeg-location names a single place for both tools, so it is
-// passed only when both are the bundled copies; otherwise yt-dlp finds them on
-// PATH itself (and any ffmpeg-location in the user's yt-dlp config applies).
+// passed only when both are our own copies (bundled, or next to the player);
+// otherwise yt-dlp finds them on PATH itself (and any ffmpeg-location in the
+// user's yt-dlp config applies).
 func ffmpegLocation() ([]string, error) {
 	ffmpeg, err := findTool("ffmpeg")
 	if err != nil {
@@ -71,8 +98,10 @@ func ffmpegLocation() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if dir := BundledDir(); dir != "" && filepath.Dir(ffmpeg) == dir && filepath.Dir(ffprobe) == dir {
-		return []string{"--ffmpeg-location", dir}, nil
+	for _, dir := range ownDirs() {
+		if filepath.Dir(ffmpeg) == dir && filepath.Dir(ffprobe) == dir {
+			return []string{"--ffmpeg-location", dir}, nil
+		}
 	}
 	return nil, nil
 }

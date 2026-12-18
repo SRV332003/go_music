@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SRV332003/go_music/appdir"
+	"github.com/SRV332003/go_music/downloader"
 	"github.com/SRV332003/go_music/tui"
 	"github.com/SRV332003/go_music/updater"
 )
@@ -17,6 +18,8 @@ import (
 // The automatic update (/update): a release build looks for a new release
 // in the background, at most once a day (the time of the last look is in
 // ~/.go_music/update_checked), and installs it; it runs from the next start.
+// A release still being published is looked at again an hour later. Each
+// daily look also runs `yt-dlp -U` on a user-writable yt-dlp.
 var upd struct {
 	mu      sync.Mutex
 	current updater.Version
@@ -38,6 +41,9 @@ var ReleaseVersion string
 // startUpdates starts the background updates for this version, when it
 // is a release and they are on (/update off turns them off).
 func startUpdates(version string) {
+	if exe, err := os.Executable(); err == nil {
+		updater.Cleanup(exe) // what an update on Windows moved aside
+	}
 	v, ok := updater.ParseVersion(version)
 	upd.current, upd.release = v, ok
 	if !ok {
@@ -103,11 +109,16 @@ func runUpdate(asked bool) {
 	if err != nil {
 		log.Printf("updater: %v", err)
 	}
-	// A failed look (offline, say) is tried again in an hour; anything
-	// else waits a day.
-	if err == nil || res.Latest != (updater.Version{}) {
+	// A failed look (offline, say) or a release still being published is
+	// tried again in an hour; anything else waits a day.
+	looked := !res.Retry && (err == nil || res.Latest != (updater.Version{}))
+	if looked {
 		os.MkdirAll(appdir.Dir(), 0o777)
 		os.WriteFile(appdir.Path("update_checked"), []byte(strconv.FormatInt(time.Now().Unix(), 10)+"\n"), 0o666)
+		// yt-dlp goes out of date with YouTube: keep it current too.
+		if yerr := downloader.UpdateYtDlp(ctx, log.Printf); yerr != nil {
+			log.Printf("updater: %v", yerr)
+		}
 	}
 
 	upd.mu.Lock()
@@ -116,6 +127,8 @@ func runUpdate(asked bool) {
 	upd.mu.Unlock()
 
 	switch {
+	case res.Retry && !asked:
+		// Quiet: the next hourly look will most likely install it.
 	case res.Note != "":
 		mark := tui.Accent.Sprint("↑ ")
 		tui.Println(mark + res.Note)
