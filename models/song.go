@@ -16,7 +16,7 @@ type Song struct {
 	ID         int
 	Name       string
 	Path       string
-	LastPlayed time.Time // when it last started playing; zero if never
+	LastPlayed time.Time // when its last play that lasted 30 s heard started; zero if never
 }
 
 func (s Song) String() string {
