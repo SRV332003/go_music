@@ -16,16 +16,17 @@ irm https://raw.githubusercontent.com/SRV332003/go_music/main/install.ps1 | iex
 
 Then open a new terminal and run `go_music`. No Go needed. Run the same line again to update.
 
-What the installers do:
-- **macOS with Homebrew:** installs the Homebrew cask, which also brings `yt-dlp` and `ffmpeg`.
-- **macOS without Homebrew, and Linux:** download the release for your system, verify its checksum, and put `go_music` in `~/.local/bin` (added to your PATH if needed). On Linux, `ffmpeg` (and the ALSA library, if it is missing) come from your package manager (`apt`, `dnf`, `pacman`, `zypper` or `apk`; it asks for `sudo`). `yt-dlp`, if missing, is downloaded as the official standalone binary, because distro packages are often too old for YouTube. Without Homebrew, macOS users install `ffmpeg` themselves.
-- **Windows:** puts `go_music.exe` in `%LOCALAPPDATA%\go_music`, adds it to your PATH, and installs `yt-dlp` and `ffmpeg` with winget if they are missing.
+What the installers do: everything is installed for your user only, so no admin rights (`sudo`, UAC) are needed.
+- **macOS with Homebrew** (one your user can write to): installs the Homebrew cask, which also brings `yt-dlp` and `ffmpeg`.
+- **macOS without Homebrew, and Linux:** download the release for your system, verify its checksum, and put `go_music` in `~/.local/bin` (added to your PATH if needed). If `yt-dlp` or `ffmpeg` is missing, they go in the same folder: the official standalone `yt-dlp`, and a static `ffmpeg`/`ffprobe` build ([yt-dlp's builds](https://github.com/yt-dlp/FFmpeg-Builds) on Linux, [Martin Riedl's](https://ffmpeg.martin-riedl.de) on macOS), checked against their publishers' checksums where they have them.
+- **Windows:** puts `go_music.exe` in `%LOCALAPPDATA%\go_music` and adds it to your user PATH. If missing, `yt-dlp.exe` and an `ffmpeg` build (yt-dlp's, about 90 MB) go in the same folder, checksum-verified.
+- **Linux sound:** the player needs the ALSA library (`libasound.so.2`), which every desktop has. Only if it is missing does the script ask your package manager for it with `sudo`; without admin rights, ask an admin to install `libasound2` / `alsa-lib`.
 
 Options, set before running: `GO_MUSIC_VERSION=v1.7.4` (a specific release), `GO_MUSIC_DIR=…` (another folder), `GO_MUSIC_NO_DEPS=1` (skip `yt-dlp`/`ffmpeg`). For example: `curl -fsSL …/install.sh | GO_MUSIC_NO_DEPS=1 sh`. In PowerShell: `$env:GO_MUSIC_NO_DEPS = "1"`.
 
-The pre-built Linux binaries need glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch). The Windows one works best in Windows Terminal. Homebrew and Linux installs update themselves (once a day, in the background; `/update off` stops that). On Windows, the player tells you when a new version is out.
+The pre-built Linux binaries need glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch). The Windows one works best in Windows Terminal. Installed this way, the player updates itself and the `yt-dlp` copy next to it (once a day, in the background; the new version runs from the next start; `/update off` stops that).
 
-Searching and downloading from YouTube needs [`yt-dlp`](https://github.com/yt-dlp/yt-dlp#installation) and [`ffmpeg`](https://ffmpeg.org/download.html) (with `ffprobe`) on your PATH. Playing your local `.mp3` files works without them. Keep `yt-dlp` up to date (`yt-dlp -U`), because YouTube changes often break older versions.
+Searching and downloading from YouTube needs [`yt-dlp`](https://github.com/yt-dlp/yt-dlp#installation) and [`ffmpeg`](https://ffmpeg.org/download.html) (with `ffprobe`) on your PATH. Playing your local `.mp3` files works without them. Keep `yt-dlp` up to date, because YouTube changes often break older versions: the player runs `yt-dlp -U` daily on a copy in a folder you can write to; update other installs (`pipx`, `brew`, your distro) with their own tools.
 
 ### Build from source
 
