@@ -48,7 +48,16 @@ var cur struct {
 	why   string // how it was chosen, for the user
 	start time.Time
 	loops int
+	// markAt is the heard.n at which the play counts as a listen and the
+	// song's last-played time is set to markTime; 0 once done.
+	markAt   int
+	markTime time.Time
 }
+
+// markAfter is how long a song must be heard before it counts as played
+// (its last-played time is set); a song shorter than twice this needs half
+// its length.
+const markAfter = 30 * time.Second
 
 // nextPressed is set by Next, so iterator knows the user ended the song,
 // and nextAt is where in the song (decoder samples) that happened.
@@ -291,7 +300,7 @@ func iterator() beep.Streamer {
 	crossfading, mixing = false, nil
 	if loop && !byUser && !byFade {
 		cur.loops++
-		filemanager.MarkPlayed(cur.song.Path, time.Now())
+		armMark(time.Now())
 		seeker.Seek(0)
 		return streamer
 	}
@@ -354,6 +363,11 @@ type counter struct {
 func (c *counter) Stream(samples [][2]float64) (int, bool) {
 	n, ok := c.s.Stream(samples)
 	c.n += n
+	// Runs under the speaker lock, like begin and iterator.
+	if c == heard && cur.markAt > 0 && c.n >= cur.markAt {
+		cur.markAt = 0
+		filemanager.MarkPlayed(cur.song.Path, cur.markTime)
+	}
 	return n, ok
 }
 
@@ -418,7 +432,19 @@ func begin(song filemanager.Song, src, via, why string) {
 	noFade = false
 	playID++
 	pending = nil
-	filemanager.MarkPlayed(song.Path, cur.start)
+	armMark(cur.start)
+}
+
+// armMark sets the song's last-played time to t once markAfter more of it
+// (counted from now, in speaker samples) has been heard.
+func armMark(t time.Time) {
+	need := int(speakerRate.N(markAfter))
+	if seeker != nil && format.SampleRate > 0 {
+		// half the song, in speaker samples
+		half := int(float64(seeker.Len()) / float64(format.SampleRate) * float64(speakerRate) / 2)
+		need = min(need, max(half, 1))
+	}
+	cur.markAt, cur.markTime = heard.n+need, t
 }
 
 // finish records the play in progress: it ended for reason by, at
