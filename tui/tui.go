@@ -803,7 +803,7 @@ func (u *ui) scrollRows(n int, logs bool) {
 	u.redrawLocked() // the renderer clamps the scroll to the content
 }
 
-// scrollSong scrolls the song list box by n rows (positive = older songs).
+// scrollSong scrolls the song list box by n rows (positive = further down).
 func (u *ui) scrollSong(n int) {
 	u.mu.Lock()
 	defer u.mu.Unlock()

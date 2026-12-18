@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -177,5 +178,29 @@ func TestDrawPicture(t *testing.T) {
 	u.drawPicture(&p3)
 	if out.Len() != 0 {
 		t.Errorf("drew a picture past the panel: %q", out.String())
+	}
+}
+
+// The song list starts at the top, so the wheel scrolls it like a page:
+// down shows songs further down, up goes back up (unlike the logs box,
+// which starts at the newest line, at the bottom).
+func TestWheelScrollsSongList(t *testing.T) {
+	u := &ui{}
+	u.hit.logsX0, u.hit.logsX1, u.hit.sideLogsY0 = 50, 80, 20
+	u.songScroll = 6
+	wheel := func(b int) { u.mouseEvent(fmt.Sprintf("[<%d;60;25M", b)) }
+	wheel(65) // down
+	if u.songScroll != 9 {
+		t.Errorf("wheel down: songScroll = %d, want 9", u.songScroll)
+	}
+	wheel(64) // up
+	wheel(64)
+	if u.songScroll != 3 {
+		t.Errorf("wheel up twice: songScroll = %d, want 3", u.songScroll)
+	}
+	u.logScroll = 0
+	u.mouseEvent("[<64;60;5M") // up on the logs box: back into older logs
+	if u.logScroll != 3 {
+		t.Errorf("wheel up on logs: logScroll = %d, want 3", u.logScroll)
 	}
 }
